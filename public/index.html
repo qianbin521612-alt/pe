@@ -23,21 +23,40 @@
   .stat b { display:block; font-size:20px; margin-top:2px; }
   .stat span { color:var(--muted); font-size:12px; }
   main { padding:14px 28px 40px; }
-  table { width:100%; border-collapse:collapse; font-size:13px; background:var(--card); }
+  .hint { color:var(--muted); font-size:12px; margin-bottom:8px; }
   .wrap { overflow-x:auto; border-radius:10px; border:1px solid var(--line); }
+  table { width:100%; border-collapse:collapse; font-size:13px; background:var(--card); }
   th, td { padding:9px 10px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
   th { color:var(--muted); font-weight:500; cursor:pointer; user-select:none; background:#1b1f27; }
   th:hover { color:var(--text); }
+  th small { display:block; font-size:10px; color:#5f6880; font-weight:400; }
   td.l, th.l { text-align:left; }
+  tbody tr { cursor:pointer; }
   tr:hover td { background:#1d222c; }
   .up { color:var(--up); } .down { color:var(--down); }
+  .ind { display:block; font-size:11px; color:var(--muted); margin-top:2px; }
   .tag { display:inline-block; font-size:11px; padding:1px 6px; border-radius:4px; margin-left:6px; background:#3a2f12; color:#f5c451; }
   .tag.hk { background:#14304f; color:#7cb8ff; } .tag.a { background:#3b1820; color:#ff8a9a; }
+  .tag.warn { background:#3b2414; color:#ffb17a; }
   #log { display:none; margin:12px 28px 0; background:#0b0d11; border:1px solid var(--line); border-radius:8px; padding:10px 12px; font:12px/1.6 Consolas, monospace; color:#9fb0c8; max-height:200px; overflow:auto; white-space:pre-wrap; }
   .empty { padding:40px; text-align:center; color:var(--muted); }
   details { margin:0 28px; color:var(--muted); font-size:13px; line-height:1.8; }
   summary { cursor:pointer; color:var(--text); }
   a { color:var(--accent); text-decoration:none; }
+  /* 详情弹窗 */
+  #mask { display:none; position:fixed; inset:0; background:rgba(0,0,0,.6); z-index:10; align-items:flex-start; justify-content:center; overflow:auto; padding:30px 12px; }
+  #mask.show { display:flex; }
+  .modal { background:var(--card); border:1px solid var(--line); border-radius:14px; width:100%; max-width:760px; padding:18px 20px 22px; }
+  .modal h2 { margin:0; font-size:19px; }
+  .modal .top { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; }
+  .modal .close { background:none; border:none; font-size:24px; color:var(--muted); padding:0 4px; line-height:1; }
+  .sec { margin-top:16px; }
+  .sec h3 { margin:0 0 8px; font-size:13px; color:var(--accent); font-weight:600; }
+  .grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; }
+  .kv { background:#1d222c; border-radius:8px; padding:8px 10px; }
+  .kv span { display:block; font-size:11px; color:var(--muted); }
+  .kv b { font-size:15px; font-weight:600; }
+  .note { margin-top:14px; font-size:12px; color:var(--muted); line-height:1.7; }
   @media (max-width: 700px) {
     header { padding:14px 14px 6px; } h1 { font-size:17px; }
     .bar, .stats, main { padding-left:12px; padding-right:12px; }
@@ -46,6 +65,8 @@
     .stat { min-width:calc(50% - 6px); padding:8px 10px; } .stat b { font-size:16px; }
     th, td { padding:7px 8px; font-size:12px; }
     td:nth-child(2), th:nth-child(2) { position:sticky; left:0; background:var(--card); z-index:1; }
+    .grid { grid-template-columns:repeat(2, 1fr); }
+    #mask { padding:0; } .modal { border-radius:0; min-height:100%; }
   }
 </style>
 </head>
@@ -57,11 +78,12 @@
 <details>
   <summary>计算口径说明（点击展开）</summary>
   <div>
-    • <b>A股</b>：单季扣非净利润 = 本期累计扣非 − 上期累计扣非（一季报即单季）。要求 最新单季 &gt; 0、&gt; 上一季度（环比）、&gt; 去年同季（同比）。<br>
-    • <b>港股</b>：港股无"扣非"口径，改用<b>股东应占溢利</b>；且只有发布季报的港股才能计算（多数港股仅出半年报/年报）。<br>
-    • <b>动态PE</b> = 当前总市值 ÷（最新单季利润 × 4）。<br>
-    • <b>港股币种提示</b>：市值为港元，部分以人民币/美元记账的公司利润单位可能未统一换算，港股PE请以个股核对为准。<br>
-    • 「扭亏/低基数」标签：去年同季或上一季度为亏损，增速失真，需重点甄别。<br>
+    • <b>A股</b>：使用<b>扣除非经常性损益后的归母净利润（扣非净利润）</b>。单季 = 本期累计 − 上期累计（一季报即单季）。<br>
+    • <b>港股</b>：港股财报没有"扣非"口径，数据源也不提供公司自行披露的"经调整净利润"。这里用<b>近似扣非</b> = 股东应占溢利 − 利润表"其他项目"（公允价值变动、一次性损益等）× (1−实际税率) × 归母比例。表格同时列出原始股东应占溢利供对比。<br>
+    • 筛选条件：最新单季扣非 &gt; 0，且 &gt; 上一季度（环比）、&gt; 去年同季（同比）。<br>
+    • <b>动态PE</b> = 当前总市值 ÷（最新单季扣非 × 4）。港股已按报表币种（人民币/美元）换算为港元后计算。<br>
+    • 「扭亏/低基数」：去年同季或上一季度为亏损，增速失真，需重点甄别。<br>
+    • 点击任意一行可查看该公司的营收、PB、资产负债等基础数据。<br>
     • 数据源：东方财富公开数据接口；仅供研究参考，不构成投资建议。
   </div>
 </details>
@@ -71,22 +93,28 @@
   <label>PE 小于 <input id="pe" type="number" value="5" step="0.5" min="0"></label>
   <label><input id="noTurn" type="checkbox"> 排除扭亏/低基数</label>
   <label><input id="noST" type="checkbox" checked> 排除 ST</label>
-  <label>搜索 <input id="q" placeholder="代码/名称" style="width:120px"></label>
+  <label>搜索 <input id="q" placeholder="代码/名称/行业" style="width:120px"></label>
   <span style="flex:1"></span>
   <button id="csv">导出 CSV</button>
   <button id="refresh" class="primary">🔄 更新数据</button>
 </div>
 <div id="log"></div>
-<main><div id="table"></div></main>
+<main><div class="hint">点击任意一行查看公司详细数据 · 金额单位：亿（港股为报表原币种）</div><div id="table"></div></main>
+
+<div id="mask"><div class="modal" id="modal"></div></div>
 
 <script>
-let DATA = null, sortKey = 'pe', sortAsc = true;
+let DATA = null, sortKey = 'pe', sortAsc = true, VIEW = [];
 const $ = (id) => document.getElementById(id);
 const yi = (v) => v == null ? '-' : (v / 1e8).toFixed(2);
+const n2 = (v) => v == null ? '-' : Number(v).toFixed(2);
+const pc = (v) => v == null ? '-' : Number(v).toFixed(1) + '%';
 const pct = (v) => v == null ? '-' : `<span class="${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '+' : ''}${v.toFixed(1)}%</span>`;
 const cols = [
-  ['code', '代码', 'l'], ['name', '名称', 'l'], ['pe', '动态PE'], ['cap', '总市值(亿)'], ['price', '现价'],
-  ['q', '最新单季利润(亿)'], ['qPrev', '上季(亿)'], ['qLy', '去年同季(亿)'], ['yoy', '同比'], ['qoq', '环比'], ['notice', '公告日'],
+  ['code', '代码', 'l'], ['name', '名称', 'l'], ['pe', '动态PE'], ['pb', 'PB'], ['cap', '总市值'],
+  ['q', '单季扣非', '', '亿'], ['yoy', '扣非同比'], ['qoq', '扣非环比'],
+  ['np', '单季归母', '', '含非经常'], ['rev', '单季营收', '', '亿'], ['revYoy', '营收同比'],
+  ['debtRatio', '负债率'], ['roe', 'ROE'],
 ];
 
 function filtered() {
@@ -95,7 +123,7 @@ function filtered() {
   let r = DATA.rows.filter(x => x.pe < pe && (m === 'all' || x.market === m));
   if ($('noTurn').checked) r = r.filter(x => !x.turnaround);
   if ($('noST').checked) r = r.filter(x => !/ST/i.test(x.name));
-  if (q) r = r.filter(x => x.code.toLowerCase().includes(q) || x.name.toLowerCase().includes(q));
+  if (q) r = r.filter(x => x.code.toLowerCase().includes(q) || x.name.toLowerCase().includes(q) || (x.industry || '').toLowerCase().includes(q));
   return r.sort((a, b) => {
     const x = a[sortKey], y = b[sortKey];
     const c = typeof x === 'string' ? x.localeCompare(y) : (x ?? -Infinity) - (y ?? -Infinity);
@@ -107,9 +135,10 @@ function link(x) {
   const [s, ex] = x.code.split('.');
   return x.market === 'HK' ? `https://quote.eastmoney.com/hk/${s}.html` : `https://quote.eastmoney.com/${ex.toLowerCase()}${s}.html`;
 }
+const bigGap = (x) => x.np != null && x.q > 0 && Math.abs(x.np - x.q) / x.q > 0.5;
 
 function render() {
-  const rows = filtered();
+  const rows = VIEW = filtered();
   const nA = rows.filter(x => x.market === 'A').length, nH = rows.length - nA;
   if (DATA) {
     const s = DATA.stats;
@@ -120,24 +149,70 @@ function render() {
       <div class="stat"><span>当前筛选结果</span><b>${rows.length} <small style="font-size:12px;color:var(--muted)">A ${nA} · 港 ${nH}</small></b></div>`;
   }
   if (!rows.length) { $('table').innerHTML = `<div class="empty">${DATA ? '没有符合条件的公司' : '暂无数据，请点击「更新数据」'}</div>`; return; }
-  const head = cols.map(([k, t, c]) => `<th class="${c || ''}" data-k="${k}">${t}${sortKey === k ? (sortAsc ? ' ▲' : ' ▼') : ''}</th>`).join('');
-  const body = rows.map(x => `<tr>
-    <td class="l"><a href="${link(x)}" target="_blank">${x.code}</a></td>
-    <td class="l">${x.name}<span class="tag ${x.market === 'HK' ? 'hk' : 'a'}">${x.market === 'HK' ? '港' : 'A'}</span>${x.turnaround ? '<span class="tag">扭亏/低基数</span>' : ''}</td>
-    <td><b>${x.pe.toFixed(2)}</b></td><td>${yi(x.cap)}</td><td>${x.price ?? '-'}</td>
-    <td>${yi(x.q)}</td><td>${yi(x.qPrev)}</td><td>${yi(x.qLy)}</td><td>${pct(x.yoy)}</td><td>${pct(x.qoq)}</td><td>${x.notice || '-'}</td></tr>`).join('');
+  const head = cols.map(([k, t, c, s]) => `<th class="${c || ''}" data-k="${k}">${t}${sortKey === k ? (sortAsc ? ' ▲' : ' ▼') : ''}${s ? `<small>${s}</small>` : ''}</th>`).join('');
+  const body = rows.map((x, i) => `<tr data-i="${i}">
+    <td class="l"><a href="${link(x)}" target="_blank" onclick="event.stopPropagation()">${x.code}</a></td>
+    <td class="l">${x.name}<span class="tag ${x.market === 'HK' ? 'hk' : 'a'}">${x.market === 'HK' ? '港' : 'A'}</span>${x.turnaround ? '<span class="tag">扭亏/低基数</span>' : ''}${bigGap(x) ? '<span class="tag warn">非经常损益大</span>' : ''}<span class="ind">${x.industry || ''}</span></td>
+    <td><b>${x.pe.toFixed(2)}</b></td><td>${n2(x.pb)}</td><td>${yi(x.cap)}</td>
+    <td>${yi(x.q)}</td><td>${pct(x.yoy)}</td><td>${pct(x.qoq)}</td>
+    <td>${yi(x.np)}</td><td>${yi(x.rev)}</td><td>${pct(x.revYoy)}</td>
+    <td>${pc(x.debtRatio)}</td><td>${pc(x.roe)}</td></tr>`).join('');
   $('table').innerHTML = `<div class="wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
   document.querySelectorAll('th').forEach(th => th.onclick = () => {
-    const k = th.dataset.k; sortAsc = sortKey === k ? !sortAsc : true; sortKey = k; render();
+    const k = th.dataset.k; sortAsc = sortKey === k ? !sortAsc : (k === 'pe' || k === 'pb' || k === 'debtRatio'); sortKey = k; render();
   });
+  document.querySelectorAll('tbody tr').forEach(tr => tr.onclick = () => showDetail(VIEW[+tr.dataset.i]));
 }
+
+const kv = (k, v) => `<div class="kv"><span>${k}</span><b>${v}</b></div>`;
+function showDetail(x) {
+  const hk = x.market === 'HK';
+  const cur = hk ? (x.currency === '未知' ? '原币种' : x.currency) : 'CNY';
+  $('modal').innerHTML = `
+    <div class="top">
+      <div><h2>${x.name} <span class="tag ${hk ? 'hk' : 'a'}">${hk ? '港股' : 'A股'}</span></h2>
+        <div class="sub">${x.code} · ${x.industry || '-'} · <a href="${link(x)}" target="_blank">东方财富行情 ↗</a></div></div>
+      <button class="close" onclick="closeDetail()">×</button>
+    </div>
+    <div class="sec"><h3>估值</h3><div class="grid">
+      ${kv('现价', x.price ?? '-')}${kv('总市值(亿' + (hk ? '港元' : '元') + ')', yi(x.cap))}${kv('动态PE（扣非×4）', x.pe.toFixed(2))}
+      ${kv('PE(TTM)', n2(x.peTTM))}${kv('PB', n2(x.pb))}${hk ? kv('股息率', pc(x.dividendYield)) : kv('PS(TTM)', n2(x.ps))}
+    </div></div>
+    <div class="sec"><h3>利润（${DATA.quarter} 单季，亿${cur}）</h3><div class="grid">
+      ${kv(hk ? '近似扣非净利润' : '扣非净利润', yi(x.q))}${kv('扣非同比', pct(x.yoy))}${kv('扣非环比', pct(x.qoq))}
+      ${kv('上季度扣非', yi(x.qPrev))}${kv('去年同季扣非', yi(x.qLy))}${kv(hk ? '股东应占溢利' : '归母净利润', yi(x.np))}
+      ${kv('归母净利润同比', pct(x.npYoy))}${kv('非经常性损益(归母−扣非)', yi(x.nonRecurring))}${kv('每股收益(累计)', n2(x.eps))}
+      ${kv('累计扣非', yi(x.coreCum))}${kv('累计归母净利润', yi(x.npCum))}${kv('累计扣非同比', pct(x.coreCumYoy))}
+    </div></div>
+    <div class="sec"><h3>营收与盈利能力</h3><div class="grid">
+      ${kv('单季营收(亿)', yi(x.rev))}${kv('营收同比', pct(x.revYoy))}${kv('营收环比', pct(x.revQoq))}
+      ${kv('累计营收(亿)', yi(x.revCum))}${kv('累计营收同比', pct(x.revCumYoy))}${kv('ROE', pc(x.roe))}
+      ${kv('毛利率', pc(x.grossMargin))}${kv('净利率', pc(x.netMargin))}${kv('经营现金流(累计,亿)', yi(x.ocfCum))}
+    </div></div>
+    <div class="sec"><h3>资产负债（亿${cur}）</h3><div class="grid">
+      ${kv('总资产', yi(x.totalAssets))}${kv('总负债', yi(x.totalLiab))}${kv('资产负债率', pc(x.debtRatio))}
+      ${kv('归母净资产', yi(x.equity))}${kv('每股净资产', n2(x.bps))}${kv('流动比率', n2(x.currentRatio))}
+      ${hk ? kv('期末现金(亿)', yi(x.cash)) : kv('速动比率', n2(x.quickRatio))}
+    </div></div>
+    <div class="note">
+      ${x.turnaround ? '⚠ 去年同季或上一季度为亏损，增速失真。<br>' : ''}
+      ${bigGap(x) ? '⚠ 归母净利润与扣非差异超过 50%，存在较大非经常性损益，请核对财报。<br>' : ''}
+      ${hk ? `港股说明：利润为"近似扣非"，已剔除利润表中的"其他项目"；财务数据币种推断为 ${x.currency}${x.fx !== 1 ? `（PE/PB 已按 1:${x.fx.toFixed(3)} 换算为港元）` : ''}。<br>` : ''}
+      ${x.notice ? '财报公告日：' + x.notice + '。' : ''}
+    </div>`;
+  $('mask').classList.add('show');
+  document.body.style.overflow = 'hidden';
+}
+function closeDetail() { $('mask').classList.remove('show'); document.body.style.overflow = ''; }
+$('mask').onclick = (e) => { if (e.target.id === 'mask') closeDetail(); };
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDetail(); });
 
 let STATIC = false;
 async function load() {
   const r = await fetch('data/result.json?t=' + Date.now());
   if (r.ok) {
     DATA = await r.json();
-    $('meta').textContent = `最新季度：${DATA.quarter} ｜ A股市值取 ${DATA.tradeDate || '-'} 收盘 ｜ 数据更新时间：${new Date(DATA.updatedAt).toLocaleString('zh-CN')} ｜ 报告期：${DATA.dates.join('、')}${STATIC ? ' ｜ 每个交易日收盘后自动更新' : ''}`;
+    $('meta').textContent = `最新季度：${DATA.quarter} ｜ A股市值取 ${DATA.tradeDate || '-'} 收盘 ｜ 数据更新时间：${new Date(DATA.updatedAt).toLocaleString('zh-CN')}${STATIC ? ' ｜ 每个交易日收盘后自动更新' : ''}`;
   } else $('meta').textContent = STATIC ? '暂无数据' : '暂无数据，首次启动会自动抓取，约需 1~2 分钟';
   render();
 }
@@ -145,7 +220,7 @@ async function load() {
 async function poll() {
   let s;
   try { s = await (await fetch('api/status')).json(); }
-  catch { STATIC = true; $('refresh').style.display = 'none'; return load(); } // 公网静态版：无后端
+  catch { STATIC = true; $('refresh').style.display = 'none'; return load(); }
   $('log').style.display = s.logs.length ? 'block' : 'none';
   $('log').textContent = s.logs.join('\n'); $('log').scrollTop = 1e9;
   $('refresh').disabled = s.running; $('refresh').textContent = s.running ? '更新中…' : '🔄 更新数据';
@@ -155,9 +230,15 @@ async function poll() {
 $('refresh').onclick = async () => { await fetch('api/refresh', { method: 'POST' }); setTimeout(poll, 300); };
 $('csv').onclick = () => {
   const rows = filtered();
-  const head = ['市场', '代码', '名称', '动态PE', '总市值(亿)', '现价', '最新单季利润(亿)', '上季(亿)', '去年同季(亿)', '同比%', '环比%', '扭亏/低基数', '公告日'];
-  const lines = rows.map(x => [x.market, x.code, x.name, x.pe.toFixed(2), yi(x.cap), x.price, yi(x.q), yi(x.qPrev), yi(x.qLy), x.yoy.toFixed(1), x.qoq.toFixed(1), x.turnaround ? '是' : '', x.notice].join(','));
-  const blob = new Blob(['\ufeff' + [head.join(','), ...lines].join('\n')], { type: 'text/csv' });
+  const F = [['市场', x => x.market], ['代码', x => x.code], ['名称', x => x.name], ['行业', x => x.industry],
+    ['动态PE', x => x.pe.toFixed(2)], ['PE_TTM', x => n2(x.peTTM)], ['PB', x => n2(x.pb)], ['总市值(亿)', x => yi(x.cap)], ['现价', x => x.price ?? ''],
+    ['单季扣非(亿)', x => yi(x.q)], ['上季扣非(亿)', x => yi(x.qPrev)], ['去年同季扣非(亿)', x => yi(x.qLy)], ['扣非同比%', x => x.yoy?.toFixed(1)], ['扣非环比%', x => x.qoq?.toFixed(1)],
+    ['单季归母(亿)', x => yi(x.np)], ['单季营收(亿)', x => yi(x.rev)], ['营收同比%', x => x.revYoy?.toFixed(1)],
+    ['总资产(亿)', x => yi(x.totalAssets)], ['总负债(亿)', x => yi(x.totalLiab)], ['资产负债率%', x => x.debtRatio?.toFixed(1)], ['归母净资产(亿)', x => yi(x.equity)],
+    ['ROE%', x => x.roe?.toFixed(1)], ['毛利率%', x => x.grossMargin?.toFixed(1)], ['净利率%', x => x.netMargin?.toFixed(1)], ['经营现金流累计(亿)', x => yi(x.ocfCum)],
+    ['币种', x => x.currency], ['扭亏/低基数', x => x.turnaround ? '是' : ''], ['公告日', x => x.notice]];
+  const lines = rows.map(x => F.map(([, g]) => { const v = g(x); return v == null ? '' : String(v).replace(/,/g, ' '); }).join(','));
+  const blob = new Blob(['\ufeff' + [F.map(f => f[0]).join(','), ...lines].join('\n')], { type: 'text/csv' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `筛选结果_${DATA?.quarter || ''}.csv`; a.click();
 };
 ['market', 'pe', 'noTurn', 'noST', 'q'].forEach(id => $(id).addEventListener('input', render));
