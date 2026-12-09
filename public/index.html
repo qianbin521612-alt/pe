@@ -140,6 +140,8 @@
 let DATA = null, sortKey = 'pe', sortAsc = true, VIEW = [];
 const EXCL_KEY = 'pe_excluded_industries_v1', GH_TOKEN_KEY = 'pe_gh_token_v1';
 const GH_REPO = 'qianbin521612-alt/pe', GH_WORKFLOW = 'update.yml';
+// 部署完 Cloudflare Worker 后，把 Worker 网址填在这里（例如 'https://pe-refresh.你的子域.workers.dev'）
+const WORKER_URL = '';
 let excludedInds = new Set();
 try { excludedInds = new Set(JSON.parse(localStorage.getItem(EXCL_KEY) || '[]')); } catch {}
 const saveExcl = () => { try { localStorage.setItem(EXCL_KEY, JSON.stringify([...excludedInds])); } catch {} };
@@ -349,32 +351,60 @@ async function triggerGitHubUpdate(token) {
   }
 }
 
-async function pollGitHubRun(sinceMs) {
+async function triggerWorkerUpdate() {
+  $('refresh').disabled = true; $('refresh').textContent = '触发中…';
+  $('log').textContent = '';
+  logStatic('正在请求后台更新最新财报与市值数据…');
+  try {
+    const r = await fetch(`${WORKER_URL.replace(/\/$/, '')}/refresh`, { method: 'POST' });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || `HTTP ${r.status}`);
+    logStatic(d.message || '已触发后台更新…');
+    if (d.cooldown) {
+      await load();
+      $('refresh').disabled = false; $('refresh').textContent = '🔄 更新数据';
+      return;
+    }
+    $('refresh').textContent = '后台更新中…';
+    const sinceMs = d.alreadyRunning && d.run ? new Date(d.run.created_at).getTime() : Date.now();
+    pollGitHubRun(sinceMs, true);
+  } catch (e) {
+    logStatic('❌ ' + e.message);
+    $('refresh').disabled = false; $('refresh').textContent = '🔄 更新数据';
+  }
+}
+
+async function pollGitHubRun(sinceMs, useWorker = false) {
   if (ghPolling) return;
   ghPolling = true;
   const start = Date.now();
   try {
     while (Date.now() - start < 240000) {
       await new Promise(r => setTimeout(r, 6000));
-      const r = await fetch(`https://api.github.com/repos/${GH_REPO}/actions/workflows/${GH_WORKFLOW}/runs?per_page=1&t=${Date.now()}`);
-      if (!r.ok) continue;
-      const run = (await r.json()).workflow_runs?.[0];
+      let run = null;
+      if (useWorker && WORKER_URL) {
+        const r = await fetch(`${WORKER_URL.replace(/\/$/, '')}/status?t=${Date.now()}`);
+        if (r.ok) run = (await r.json()).run;
+      } else {
+        const r = await fetch(`https://api.github.com/repos/${GH_REPO}/actions/workflows/${GH_WORKFLOW}/runs?per_page=1&t=${Date.now()}`);
+        if (r.ok) run = (await r.json()).workflow_runs?.[0];
+      }
       if (!run || new Date(run.created_at).getTime() < sinceMs - 15000) {
-        logStatic('等待 GitHub 分配任务…');
+        logStatic('等待后台分配抓取任务…');
         continue;
       }
       if (run.status === 'completed') {
         if (run.conclusion === 'success') {
-          logStatic('后台更新与发布完成，正在刷新页面数据…');
-          await new Promise(r => setTimeout(r, 3000));
+          logStatic('后台更新与发布完成，正在刷新表格数据…');
+          await new Promise(r => setTimeout(r, 4000));
           await load();
-          logStatic('✅ 已加载最新数据');
+          logStatic('✅ 表格已更新为最新数据');
         } else {
           logStatic(`⚠ 后台任务结束（状态：${run.conclusion}），可在 GitHub Actions 查看日志`);
         }
         break;
       }
-      logStatic(`后台运行中（状态：${run.status}）…`);
+      logStatic(`后台抓取更新中（${run.status === 'queued' ? '排队中' : '运行中'}）…`);
     }
   } finally {
     ghPolling = false;
@@ -423,13 +453,9 @@ function openStaticRefreshModal() {
 
 $('refresh').onclick = async () => {
   if (!STATIC) { await fetch('api/refresh', { method: 'POST' }); setTimeout(poll, 300); return; }
+  if (WORKER_URL) { triggerWorkerUpdate(); return; }
   const tok = localStorage.getItem(GH_TOKEN_KEY);
-  if (tok) {
-    // 已有令牌直接触发；若想改令牌可在长按/右键或报错后重设，这里也给个直接入口
-    triggerGitHubUpdate(tok);
-  } else {
-    openStaticRefreshModal();
-  }
+  if (tok) triggerGitHubUpdate(tok); else openStaticRefreshModal();
 };
 $('refresh').oncontextmenu = (e) => { if (STATIC) { e.preventDefault(); openStaticRefreshModal(); } };
 $('csv').onclick = () => {
