@@ -24,16 +24,23 @@
   .stat span { color:var(--muted); font-size:12px; }
   main { padding:14px 28px 40px; }
   .hint { color:var(--muted); font-size:12px; margin-bottom:8px; }
-  .wrap { overflow-x:auto; border-radius:10px; border:1px solid var(--line); }
+  .wrap { overflow-x:auto; border-radius:10px; border:1px solid var(--line); position:relative; }
   table { border-collapse:collapse; table-layout:fixed; font-size:13px; background:var(--card); }
-  th, td { padding:9px 10px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  th { position:relative; color:var(--muted); font-weight:500; cursor:grab; user-select:none; background:#1b1f27; }
+  th, td { padding:9px 10px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
+  td { overflow:hidden; text-overflow:ellipsis; border-right:1px solid rgba(255,255,255,.04); }
+  td:last-child, th:last-child { border-right:none; }
+  th { position:relative; overflow:visible; color:var(--muted); font-weight:500; cursor:grab; user-select:none; background:#1b1f27; border-right:1px solid #363e4f; }
+  th .th-in { overflow:hidden; text-overflow:ellipsis; }
   th:active { cursor:grabbing; }
   th.dragging { opacity:.4; }
   th.drop-l { box-shadow:inset 3px 0 0 var(--accent); }
   th.drop-r { box-shadow:inset -3px 0 0 var(--accent); }
-  .col-resizer { position:absolute; top:0; right:0; width:8px; height:100%; cursor:col-resize; z-index:2; touch-action:none; }
-  .col-resizer:hover::after, .col-resizer.active::after { content:''; position:absolute; top:18%; bottom:18%; right:2px; width:2px; background:var(--accent); border-radius:2px; }
+  .col-resizer { position:absolute; top:0; right:-7px; width:14px; height:100%; cursor:col-resize; z-index:4; touch-action:none; }
+  .col-resizer::after { content:''; position:absolute; top:0; bottom:0; left:6px; width:2px; background:transparent; transition:background .12s; }
+  .col-resizer:hover::after, .col-resizer.active::after { background:var(--accent); }
+  .resize-guide { position:absolute; top:0; bottom:0; width:2px; background:var(--accent); pointer-events:none; z-index:15; display:none; box-shadow:0 0 6px rgba(79,140,255,.7); }
+  .resize-tip { position:fixed; padding:2px 7px; border-radius:4px; background:var(--accent); color:#fff; font-size:11px; font-weight:600; pointer-events:none; z-index:30; display:none; }
+  body.resizing-col, body.resizing-col * { cursor:col-resize !important; user-select:none !important; }
   th:hover { color:var(--text); }
   th small { display:block; font-size:10px; color:#5f6880; font-weight:400; }
   td.l, th.l { text-align:left; }
@@ -140,7 +147,8 @@
   <button id="refresh" class="primary">🔄 更新数据</button>
 </div>
 <div id="log"></div>
-<main><div class="chips" id="chips" style="display:none"></div><div class="hint">点击任意一行查看公司详细数据 · 拖动表头调顺序，拖动表头右边缘调列宽 <a href="#" id="resetCols" style="display:none;margin-left:6px">重置列序与列宽</a> · 金额单位：亿（港股为报表原币种）</div><div id="table"></div></main>
+<main><div class="chips" id="chips" style="display:none"></div><div class="hint">点击行看详情 · 拖动表头换顺序 · 拖动表头竖线改列宽（双击自适应） <a href="#" id="resetCols" style="display:none;margin-left:6px">重置列序与列宽</a> · 金额单位：亿（港股为报表原币种）</div><div id="table"></div></main>
+<div class="resize-tip" id="resizeTip"></div>
 
 <div id="mask"><div class="modal" id="modal"></div></div>
 
@@ -293,28 +301,60 @@ function render() {
   const activeCols = colOrder.map(k => COL_MAP.get(k));
   const totalW = activeCols.reduce((s, c) => s + colW(c.k), 0);
   const colgroup = `<colgroup>${activeCols.map(c => `<col data-k="${c.k}" style="width:${colW(c.k)}px">`).join('')}</colgroup>`;
-  const head = activeCols.map(col => `<th class="${col.c || ''}" data-k="${col.k}" draggable="true" title="点击排序，拖动表头调顺序，拖动右边缘调列宽">${col.t}${sortKey === col.k ? (sortAsc ? ' ▲' : ' ▼') : ''}${col.s ? `<small>${col.s}</small>` : ''}<span class="col-resizer" data-k="${col.k}"></span></th>`).join('');
+  const head = activeCols.map(col => `<th class="${col.c || ''}" data-k="${col.k}" draggable="true" title="点击排序，拖动表头调顺序，拖动右竖线调列宽">${`<div class="th-in">${col.t}${sortKey === col.k ? (sortAsc ? ' ▲' : ' ▼') : ''}${col.s ? `<small>${col.s}</small>` : ''}</div>`}<span class="col-resizer" data-k="${col.k}" title="拖动调整列宽，双击自适应宽度"></span></th>`).join('');
   const body = rows.map((x, i) => `<tr data-i="${i}">${activeCols.map(col => `<td class="${col.c || ''}">${col.cell(x)}</td>`).join('')}</tr>`).join('');
-  $('table').innerHTML = `<div class="wrap"><table style="width:${totalW}px;min-width:100%">${colgroup}<thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+  const useFixedW = Object.keys(colWidths).length > 0;
+  $('table').innerHTML = `<div class="wrap"><div class="resize-guide" id="resizeGuide"></div><table style="width:${totalW}px;${useFixedW ? '' : 'min-width:100%'}">${colgroup}<thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+  const wrap = $('table').querySelector('.wrap');
+  const guide = $('resizeGuide'), tip = $('resizeTip');
   const tbl = $('table').querySelector('table');
   let dragKey = null, justResized = false;
+  // 锁定当前全部列的真实像素宽，避免拖拽时受 min-width:100% 拉伸影响
+  const lockAllWidths = () => {
+    let sum = 0;
+    tbl.querySelectorAll('thead th').forEach(h => {
+      const k = h.dataset.k, w = Math.round(h.getBoundingClientRect().width);
+      colWidths[k] = w;
+      tbl.querySelector(`col[data-k="${k}"]`).style.width = w + 'px';
+      sum += w;
+    });
+    tbl.style.minWidth = '0';
+    tbl.style.width = sum + 'px';
+    return sum;
+  };
   document.querySelectorAll('.col-resizer').forEach(resizer => {
     const k = resizer.dataset.k;
     const th = resizer.parentElement;
     const colEl = tbl.querySelector(`col[data-k="${k}"]`);
-    const startResize = (clientX) => {
-      const startW = th.offsetWidth;
-      const baseTableW = tbl.offsetWidth;
+    const startResize = (clientX, clientY) => {
+      const baseTableW = lockAllWidths();
+      const startW = colWidths[k];
       th.draggable = false;
       resizer.classList.add('active');
-      const onMove = (x) => {
-        const w = Math.max(52, Math.round(startW + (x - clientX)));
+      document.body.classList.add('resizing-col');
+      const updateGuide = (x, y, w) => {
+        const wr = wrap.getBoundingClientRect();
+        const thR = th.getBoundingClientRect();
+        guide.style.display = 'block';
+        guide.style.left = (thR.right - wr.left + wrap.scrollLeft - 1) + 'px';
+        tip.style.display = 'block';
+        tip.textContent = w + 'px';
+        tip.style.left = (x + 12) + 'px';
+        tip.style.top = (Math.max(8, y - 28)) + 'px';
+      };
+      updateGuide(clientX, clientY, startW);
+      const onMove = (x, y) => {
+        const w = Math.max(48, Math.round(startW + (x - clientX)));
         colEl.style.width = w + 'px';
         tbl.style.width = (baseTableW + (w - startW)) + 'px';
         colWidths[k] = w;
+        updateGuide(x, y, w);
       };
       const onEnd = () => {
         resizer.classList.remove('active');
+        document.body.classList.remove('resizing-col');
+        guide.style.display = 'none';
+        tip.style.display = 'none';
         th.draggable = true;
         justResized = true; setTimeout(() => { justResized = false; }, 0);
         saveColWidths();
@@ -324,17 +364,37 @@ function render() {
         window.removeEventListener('touchmove', tm);
         window.removeEventListener('touchend', onEnd);
       };
-      const mm = (ev) => onMove(ev.clientX);
-      const tm = (ev) => { if (ev.touches[0]) { ev.preventDefault(); onMove(ev.touches[0].clientX); } };
+      const mm = (ev) => onMove(ev.clientX, ev.clientY);
+      const tm = (ev) => { if (ev.touches[0]) { ev.preventDefault(); onMove(ev.touches[0].clientX, ev.touches[0].clientY); } };
       window.addEventListener('mousemove', mm);
       window.addEventListener('mouseup', onEnd);
       window.addEventListener('touchmove', tm, { passive: false });
       window.addEventListener('touchend', onEnd);
     };
-    resizer.onmousedown = (e) => { e.stopPropagation(); e.preventDefault(); startResize(e.clientX); };
-    resizer.ontouchstart = (e) => { if (e.touches[0]) { e.stopPropagation(); e.preventDefault(); startResize(e.touches[0].clientX); } };
+    resizer.onmousedown = (e) => { e.stopPropagation(); e.preventDefault(); startResize(e.clientX, e.clientY); };
+    resizer.ontouchstart = (e) => { if (e.touches[0]) { e.stopPropagation(); e.preventDefault(); startResize(e.touches[0].clientX, e.touches[0].clientY); } };
     resizer.onclick = (e) => e.stopPropagation();
-    resizer.ondblclick = (e) => { e.stopPropagation(); delete colWidths[k]; saveColWidths(); render(); };
+    // 双击表头竖线：像 Excel 一样自动适配该列内容宽度
+    resizer.ondblclick = (e) => {
+      e.stopPropagation();
+      const baseTableW = lockAllWidths();
+      const idx = colOrder.indexOf(k);
+      const probe = document.createElement('span');
+      probe.style.cssText = 'position:fixed;visibility:hidden;white-space:nowrap;font:13px -apple-system,"Segoe UI","Microsoft YaHei",sans-serif';
+      document.body.appendChild(probe);
+      let maxW = 56;
+      const measure = (el) => { probe.innerHTML = el.innerHTML; maxW = Math.max(maxW, Math.ceil(probe.getBoundingClientRect().width) + 26); };
+      measure(th.querySelector('.th-in'));
+      tbl.querySelectorAll(`tbody tr td:nth-child(${idx + 1})`).forEach(measure);
+      probe.remove();
+      const oldW = colWidths[k];
+      const newW = Math.min(420, Math.max(56, maxW));
+      colEl.style.width = newW + 'px';
+      tbl.style.width = (baseTableW + (newW - oldW)) + 'px';
+      colWidths[k] = newW;
+      saveColWidths();
+      $('resetCols').style.display = isCustomCols() ? 'inline' : 'none';
+    };
   });
   document.querySelectorAll('th').forEach(th => {
     th.onclick = () => {
