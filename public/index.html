@@ -27,7 +27,11 @@
   .wrap { overflow-x:auto; border-radius:10px; border:1px solid var(--line); }
   table { width:100%; border-collapse:collapse; font-size:13px; background:var(--card); }
   th, td { padding:9px 10px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
-  th { color:var(--muted); font-weight:500; cursor:pointer; user-select:none; background:#1b1f27; }
+  th { color:var(--muted); font-weight:500; cursor:grab; user-select:none; background:#1b1f27; }
+  th:active { cursor:grabbing; }
+  th.dragging { opacity:.4; }
+  th.drop-l { box-shadow:inset 3px 0 0 var(--accent); }
+  th.drop-r { box-shadow:inset -3px 0 0 var(--accent); }
   th:hover { color:var(--text); }
   th small { display:block; font-size:10px; color:#5f6880; font-weight:400; }
   td.l, th.l { text-align:left; }
@@ -132,31 +136,56 @@
   <button id="refresh" class="primary">🔄 更新数据</button>
 </div>
 <div id="log"></div>
-<main><div class="chips" id="chips" style="display:none"></div><div class="hint">点击任意一行查看公司详细数据 · 金额单位：亿（港股为报表原币种）</div><div id="table"></div></main>
+<main><div class="chips" id="chips" style="display:none"></div><div class="hint">点击任意一行查看公司详细数据 · 拖动表头可调整列顺序 <a href="#" id="resetCols" style="display:none;margin-left:6px">重置列序</a> · 金额单位：亿（港股为报表原币种）</div><div id="table"></div></main>
 
 <div id="mask"><div class="modal" id="modal"></div></div>
 
 <script>
 let DATA = null, sortKey = 'pe', sortAsc = true, VIEW = [];
-const EXCL_KEY = 'pe_excluded_industries_v1', GH_TOKEN_KEY = 'pe_gh_token_v1';
+const EXCL_KEY = 'pe_excluded_industries_v1', GH_TOKEN_KEY = 'pe_gh_token_v1', COL_KEY = 'pe_col_order_v1';
 const GH_REPO = 'qianbin521612-alt/pe', GH_WORKFLOW = 'update.yml';
 // 部署完 Cloudflare Worker 后，把 Worker 网址填在这里（例如 'https://pe-refresh.你的子域.workers.dev'）
 const WORKER_URL = 'https://bitter-cherry-4312.qianbin521612.workers.dev';
+const normInd = (s) => (s || '').trim().replace(/[ⅠⅡⅢ]+$/, '');
 let excludedInds = new Set();
-try { excludedInds = new Set(JSON.parse(localStorage.getItem(EXCL_KEY) || '[]')); } catch {}
+try { excludedInds = new Set(JSON.parse(localStorage.getItem(EXCL_KEY) || '[]').map(normInd).filter(Boolean)); } catch {}
 const saveExcl = () => { try { localStorage.setItem(EXCL_KEY, JSON.stringify([...excludedInds])); } catch {} };
-const indOf = (x) => (x.industry || '').trim() || '未分类';
+const indOf = (x) => normInd(x.industry) || '未分类';
 const $ = (id) => document.getElementById(id);
 const yi = (v) => v == null ? '-' : (v / 1e8).toFixed(2);
 const n2 = (v) => v == null ? '-' : Number(v).toFixed(2);
 const pc = (v) => v == null ? '-' : Number(v).toFixed(1) + '%';
 const pct = (v) => v == null ? '-' : `<span class="${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '+' : ''}${v.toFixed(1)}%</span>`;
-const cols = [
-  ['code', '代码', 'l'], ['name', '名称', 'l'], ['pe', '动态PE'], ['pb', 'PB'], ['cap', '总市值'],
-  ['q', '单季扣非', '', '亿'], ['yoy', '扣非同比'], ['qoq', '扣非环比'],
-  ['np', '单季归母', '', '含非经常'], ['rev', '单季营收', '', '亿'], ['revYoy', '营收同比'],
-  ['debtRatio', '负债率'], ['roe', 'ROE'],
+const COL_DEFS = [
+  { k: 'code', t: '代码', c: 'l', cell: x => `<a href="${link(x)}" target="_blank" onclick="event.stopPropagation()">${x.code}</a>` },
+  { k: 'name', t: '名称', c: 'l', cell: x => `${x.name}<span class="tag ${x.market === 'HK' ? 'hk' : 'a'}">${x.market === 'HK' ? '港' : 'A'}</span>${x.turnaround ? '<span class="tag">扭亏/低基数</span>' : ''}${bigGap(x) ? '<span class="tag warn">非经常损益大</span>' : ''}` },
+  { k: 'industry', t: '行业', c: 'l', cell: x => indOf(x) },
+  { k: 'pe', t: '动态PE', cell: x => `<b>${x.pe.toFixed(2)}</b>` },
+  { k: 'pb', t: 'PB', cell: x => n2(x.pb) },
+  { k: 'cap', t: '总市值', s: '亿', cell: x => yi(x.cap) },
+  { k: 'q', t: '单季扣非', s: '亿', cell: x => yi(x.q) },
+  { k: 'yoy', t: '扣非同比', cell: x => pct(x.yoy) },
+  { k: 'qoq', t: '扣非环比', cell: x => pct(x.qoq) },
+  { k: 'np', t: '单季归母', s: '含非经常', cell: x => yi(x.np) },
+  { k: 'rev', t: '单季营收', s: '亿', cell: x => yi(x.rev) },
+  { k: 'revYoy', t: '营收同比', cell: x => pct(x.revYoy) },
+  { k: 'debtRatio', t: '负债率', cell: x => pc(x.debtRatio) },
+  { k: 'roe', t: 'ROE', cell: x => pc(x.roe) },
 ];
+const DEFAULT_ORDER = COL_DEFS.map(c => c.k);
+const COL_MAP = new Map(COL_DEFS.map(c => [c.k, c]));
+let colOrder = [...DEFAULT_ORDER];
+try {
+  const saved = JSON.parse(localStorage.getItem(COL_KEY) || 'null');
+  if (Array.isArray(saved)) {
+    const valid = saved.filter(k => COL_MAP.has(k));
+    const missing = DEFAULT_ORDER.filter(k => !valid.includes(k));
+    if (valid.length) colOrder = [...valid, ...missing];
+  }
+} catch {}
+const saveColOrder = () => { try { localStorage.setItem(COL_KEY, JSON.stringify(colOrder)); } catch {} };
+const isCustomOrder = () => colOrder.some((k, i) => k !== DEFAULT_ORDER[i]);
+$('resetCols').onclick = (e) => { e.preventDefault(); colOrder = [...DEFAULT_ORDER]; saveColOrder(); render(); };
 
 function baseFiltered() {
   if (!DATA) return [];
@@ -172,8 +201,9 @@ function filtered() {
   let r = baseFiltered();
   if (excludedInds.size) r = r.filter(x => !excludedInds.has(indOf(x)));
   return r.sort((a, b) => {
-    const x = a[sortKey], y = b[sortKey];
-    const c = typeof x === 'string' ? x.localeCompare(y) : (x ?? -Infinity) - (y ?? -Infinity);
+    const x = sortKey === 'industry' ? indOf(a) : a[sortKey];
+    const y = sortKey === 'industry' ? indOf(b) : b[sortKey];
+    const c = typeof x === 'string' ? x.localeCompare(y, 'zh-CN') : (x ?? -Infinity) - (y ?? -Infinity);
     return sortAsc ? c : -c;
   });
 }
@@ -236,18 +266,43 @@ function render() {
       <div class="stat"><span>港股(有季报) 可比 / 双增长</span><b>${s.hkBase} / ${s.hkGrow}</b></div>
       <div class="stat"><span>当前筛选结果</span><b>${rows.length} <small style="font-size:12px;color:var(--muted)">A ${nA} · 港 ${nH}</small></b></div>`;
   }
+  $('resetCols').style.display = isCustomOrder() ? 'inline' : 'none';
   if (!rows.length) { $('table').innerHTML = `<div class="empty">${DATA ? '没有符合条件的公司' : '暂无数据，请点击「更新数据」'}</div>`; return; }
-  const head = cols.map(([k, t, c, s]) => `<th class="${c || ''}" data-k="${k}">${t}${sortKey === k ? (sortAsc ? ' ▲' : ' ▼') : ''}${s ? `<small>${s}</small>` : ''}</th>`).join('');
-  const body = rows.map((x, i) => `<tr data-i="${i}">
-    <td class="l"><a href="${link(x)}" target="_blank" onclick="event.stopPropagation()">${x.code}</a></td>
-    <td class="l">${x.name}<span class="tag ${x.market === 'HK' ? 'hk' : 'a'}">${x.market === 'HK' ? '港' : 'A'}</span>${x.turnaround ? '<span class="tag">扭亏/低基数</span>' : ''}${bigGap(x) ? '<span class="tag warn">非经常损益大</span>' : ''}<span class="ind">${x.industry || ''}</span></td>
-    <td><b>${x.pe.toFixed(2)}</b></td><td>${n2(x.pb)}</td><td>${yi(x.cap)}</td>
-    <td>${yi(x.q)}</td><td>${pct(x.yoy)}</td><td>${pct(x.qoq)}</td>
-    <td>${yi(x.np)}</td><td>${yi(x.rev)}</td><td>${pct(x.revYoy)}</td>
-    <td>${pc(x.debtRatio)}</td><td>${pc(x.roe)}</td></tr>`).join('');
+  const activeCols = colOrder.map(k => COL_MAP.get(k));
+  const head = activeCols.map(col => `<th class="${col.c || ''}" data-k="${col.k}" draggable="true" title="点击排序，拖动可调整列顺序">${col.t}${sortKey === col.k ? (sortAsc ? ' ▲' : ' ▼') : ''}${col.s ? `<small>${col.s}</small>` : ''}</th>`).join('');
+  const body = rows.map((x, i) => `<tr data-i="${i}">${activeCols.map(col => `<td class="${col.c || ''}">${col.cell(x)}</td>`).join('')}</tr>`).join('');
   $('table').innerHTML = `<div class="wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
-  document.querySelectorAll('th').forEach(th => th.onclick = () => {
-    const k = th.dataset.k; sortAsc = sortKey === k ? !sortAsc : (k === 'pe' || k === 'pb' || k === 'debtRatio'); sortKey = k; render();
+  let dragKey = null;
+  document.querySelectorAll('th').forEach(th => {
+    th.onclick = () => {
+      const k = th.dataset.k; sortAsc = sortKey === k ? !sortAsc : (k === 'pe' || k === 'pb' || k === 'debtRatio'); sortKey = k; render();
+    };
+    th.ondragstart = (e) => { dragKey = th.dataset.k; th.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragKey); };
+    th.ondragend = () => { dragKey = null; document.querySelectorAll('th').forEach(el => el.classList.remove('dragging', 'drop-l', 'drop-r')); };
+    th.ondragover = (e) => {
+      if (!dragKey || dragKey === th.dataset.k) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      const rect = th.getBoundingClientRect();
+      const right = e.clientX > rect.left + rect.width / 2;
+      th.classList.toggle('drop-r', right);
+      th.classList.toggle('drop-l', !right);
+    };
+    th.ondragleave = () => th.classList.remove('drop-l', 'drop-r');
+    th.ondrop = (e) => {
+      e.preventDefault();
+      const targetKey = th.dataset.k;
+      if (!dragKey || dragKey === targetKey) return;
+      const rect = th.getBoundingClientRect();
+      const after = e.clientX > rect.left + rect.width / 2;
+      const from = colOrder.indexOf(dragKey);
+      colOrder.splice(from, 1);
+      let to = colOrder.indexOf(targetKey);
+      if (after) to += 1;
+      colOrder.splice(to, 0, dragKey);
+      saveColOrder();
+      render();
+    };
   });
   document.querySelectorAll('tbody tr').forEach(tr => tr.onclick = () => showDetail(VIEW[+tr.dataset.i]));
 }
