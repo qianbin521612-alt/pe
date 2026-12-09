@@ -57,6 +57,24 @@
   .kv span { display:block; font-size:11px; color:var(--muted); }
   .kv b { font-size:15px; font-weight:600; }
   .note { margin-top:14px; font-size:12px; color:var(--muted); line-height:1.7; }
+  /* 排除行业多选下拉 */
+  .ind-box { position:relative; display:inline-block; }
+  .ind-btn.active { border-color:var(--accent); color:#9bc0ff; }
+  .ind-panel { display:none; position:absolute; top:calc(100% + 6px); left:0; width:260px; max-width:calc(100vw - 24px); background:#1b1f27; border:1px solid var(--line); border-radius:10px; padding:10px; z-index:20; box-shadow:0 12px 30px rgba(0,0,0,.5); }
+  .ind-panel.show { display:block; }
+  .ind-panel input[type=text] { width:100%; margin-bottom:8px; }
+  .ind-acts { display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; font-size:12px; color:var(--muted); }
+  .ind-acts button { padding:3px 8px; font-size:12px; }
+  .ind-list { max-height:260px; overflow-y:auto; display:flex; flex-direction:column; gap:2px; }
+  .ind-item { display:flex !important; align-items:center; justify-content:space-between; gap:8px; padding:5px 6px; border-radius:6px; cursor:pointer; color:var(--text) !important; font-size:13px !important; }
+  .ind-item:hover { background:#252b38; }
+  .ind-item span { color:var(--muted); font-size:11px; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; align-items:center; }
+  .chip { display:inline-flex; align-items:center; gap:5px; background:#232836; border:1px solid var(--line); border-radius:999px; padding:3px 9px; font-size:12px; color:#c8d0e0; cursor:pointer; }
+  .chip:hover { border-color:var(--up); color:#fff; }
+  .chip b { color:var(--muted); font-weight:400; }
+  .btn-row { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  .token-in { width:100%; margin-top:8px; font-family:Consolas, monospace; }
   @media (max-width: 700px) {
     header { padding:14px 14px 6px; } h1 { font-size:17px; }
     .bar, .stats, main { padding-left:12px; padding-right:12px; }
@@ -67,6 +85,7 @@
     td:nth-child(2), th:nth-child(2) { position:sticky; left:0; background:var(--card); z-index:1; }
     .grid { grid-template-columns:repeat(2, 1fr); }
     #mask { padding:0; } .modal { border-radius:0; min-height:100%; }
+    .ind-panel { position:fixed; top:110px; left:12px; right:12px; width:auto; }
   }
 </style>
 </head>
@@ -93,18 +112,38 @@
   <label>PE 小于 <input id="pe" type="number" value="5" step="0.5" min="0"></label>
   <label><input id="noTurn" type="checkbox"> 排除扭亏/低基数</label>
   <label><input id="noST" type="checkbox" checked> 排除 ST</label>
+  <div class="ind-box" id="indBox">
+    <button id="indBtn" class="ind-btn" type="button">排除行业 ▾</button>
+    <div class="ind-panel" id="indPanel">
+      <input id="indQ" type="text" placeholder="搜索行业名称…">
+      <div class="ind-acts">
+        <span id="indInfo">勾选要排除的行业</span>
+        <div>
+          <button id="indClear" type="button">清空</button>
+          <button id="indClose" type="button">完成</button>
+        </div>
+      </div>
+      <div class="ind-list" id="indList"></div>
+    </div>
+  </div>
   <label>搜索 <input id="q" placeholder="代码/名称/行业" style="width:120px"></label>
   <span style="flex:1"></span>
   <button id="csv">导出 CSV</button>
   <button id="refresh" class="primary">🔄 更新数据</button>
 </div>
 <div id="log"></div>
-<main><div class="hint">点击任意一行查看公司详细数据 · 金额单位：亿（港股为报表原币种）</div><div id="table"></div></main>
+<main><div class="chips" id="chips" style="display:none"></div><div class="hint">点击任意一行查看公司详细数据 · 金额单位：亿（港股为报表原币种）</div><div id="table"></div></main>
 
 <div id="mask"><div class="modal" id="modal"></div></div>
 
 <script>
 let DATA = null, sortKey = 'pe', sortAsc = true, VIEW = [];
+const EXCL_KEY = 'pe_excluded_industries_v1', GH_TOKEN_KEY = 'pe_gh_token_v1';
+const GH_REPO = 'qianbin521612-alt/pe', GH_WORKFLOW = 'update.yml';
+let excludedInds = new Set();
+try { excludedInds = new Set(JSON.parse(localStorage.getItem(EXCL_KEY) || '[]')); } catch {}
+const saveExcl = () => { try { localStorage.setItem(EXCL_KEY, JSON.stringify([...excludedInds])); } catch {} };
+const indOf = (x) => (x.industry || '').trim() || '未分类';
 const $ = (id) => document.getElementById(id);
 const yi = (v) => v == null ? '-' : (v / 1e8).toFixed(2);
 const n2 = (v) => v == null ? '-' : Number(v).toFixed(2);
@@ -117,17 +156,63 @@ const cols = [
   ['debtRatio', '负债率'], ['roe', 'ROE'],
 ];
 
-function filtered() {
+function baseFiltered() {
   if (!DATA) return [];
   const m = $('market').value, pe = parseFloat($('pe').value) || Infinity, q = $('q').value.trim().toLowerCase();
   let r = DATA.rows.filter(x => x.pe < pe && (m === 'all' || x.market === m));
   if ($('noTurn').checked) r = r.filter(x => !x.turnaround);
   if ($('noST').checked) r = r.filter(x => !/ST/i.test(x.name));
   if (q) r = r.filter(x => x.code.toLowerCase().includes(q) || x.name.toLowerCase().includes(q) || (x.industry || '').toLowerCase().includes(q));
+  return r;
+}
+
+function filtered() {
+  let r = baseFiltered();
+  if (excludedInds.size) r = r.filter(x => !excludedInds.has(indOf(x)));
   return r.sort((a, b) => {
     const x = a[sortKey], y = b[sortKey];
     const c = typeof x === 'string' ? x.localeCompare(y) : (x ?? -Infinity) - (y ?? -Infinity);
     return sortAsc ? c : -c;
+  });
+}
+
+function renderIndUI() {
+  const n = excludedInds.size;
+  $('indBtn').textContent = n ? `排除行业 (${n}) ▾` : '排除行业 ▾';
+  $('indBtn').classList.toggle('active', n > 0);
+  $('indInfo').textContent = n ? `已排除 ${n} 个行业` : '勾选要排除的行业';
+  if (n) {
+    $('chips').style.display = 'flex';
+    $('chips').innerHTML = '<span style="font-size:12px;color:var(--muted)">已排除行业：</span>' +
+      [...excludedInds].map(ind => `<span class="chip" data-ind="${ind.replace(/"/g, '&quot;')}">${ind} <b>×</b></span>`).join('') +
+      '<span class="chip" id="clearChips" style="color:var(--accent)">清空全部</span>';
+    $('chips').querySelectorAll('.chip[data-ind]').forEach(el => el.onclick = () => {
+      excludedInds.delete(el.dataset.ind); saveExcl(); render();
+    });
+    const cc = $('clearChips');
+    if (cc) cc.onclick = () => { excludedInds.clear(); saveExcl(); render(); };
+  } else {
+    $('chips').style.display = 'none';
+  }
+  if ($('indPanel').classList.contains('show')) renderIndList();
+}
+
+function renderIndList() {
+  const counts = new Map();
+  for (const x of baseFiltered()) { const k = indOf(x); counts.set(k, (counts.get(k) || 0) + 1); }
+  // 把当前已排除但不在当前结果里的行业也保留，方便取消勾选
+  for (const k of excludedInds) if (!counts.has(k)) counts.set(k, 0);
+  const kw = $('indQ').value.trim().toLowerCase();
+  const items = [...counts.entries()]
+    .filter(([k]) => !kw || k.toLowerCase().includes(kw))
+    .sort((a, b) => (excludedInds.has(b[0]) - excludedInds.has(a[0])) || (b[1] - a[1]) || a[0].localeCompare(b[0]));
+  $('indList').innerHTML = items.length ? items.map(([k, c]) => {
+    const esc = k.replace(/"/g, '&quot;');
+    return `<label class="ind-item"><span><input type="checkbox" data-ind="${esc}" ${excludedInds.has(k) ? 'checked' : ''}> ${k}</span><span>${c}家</span></label>`;
+  }).join('') : '<div style="padding:12px;text-align:center;color:var(--muted);font-size:12px">无匹配行业</div>';
+  $('indList').querySelectorAll('input[type=checkbox]').forEach(cb => cb.onchange = () => {
+    if (cb.checked) excludedInds.add(cb.dataset.ind); else excludedInds.delete(cb.dataset.ind);
+    saveExcl(); render();
   });
 }
 
@@ -138,6 +223,7 @@ function link(x) {
 const bigGap = (x) => x.np != null && x.q > 0 && Math.abs(x.np - x.q) / x.q > 0.5;
 
 function render() {
+  renderIndUI();
   const rows = VIEW = filtered();
   const nA = rows.filter(x => x.market === 'A').length, nH = rows.length - nA;
   if (DATA) {
@@ -205,9 +291,16 @@ function showDetail(x) {
 }
 function closeDetail() { $('mask').classList.remove('show'); document.body.style.overflow = ''; }
 $('mask').onclick = (e) => { if (e.target.id === 'mask') closeDetail(); };
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDetail(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { closeDetail(); $('indPanel').classList.remove('show'); }
+});
+$('indBtn').onclick = (e) => { e.stopPropagation(); $('indPanel').classList.toggle('show'); if ($('indPanel').classList.contains('show')) renderIndList(); };
+$('indClose').onclick = () => $('indPanel').classList.remove('show');
+$('indClear').onclick = () => { excludedInds.clear(); saveExcl(); render(); };
+$('indQ').addEventListener('input', renderIndList);
+document.addEventListener('click', (e) => { if (!$('indBox').contains(e.target)) $('indPanel').classList.remove('show'); });
 
-let STATIC = false;
+let STATIC = false, ghPolling = false;
 async function load() {
   const r = await fetch('data/result.json?t=' + Date.now());
   if (r.ok) {
@@ -220,14 +313,125 @@ async function load() {
 async function poll() {
   let s;
   try { s = await (await fetch('api/status')).json(); }
-  catch { STATIC = true; $('refresh').style.display = 'none'; return load(); }
+  catch { STATIC = true; return load(); }
   $('log').style.display = s.logs.length ? 'block' : 'none';
   $('log').textContent = s.logs.join('\n'); $('log').scrollTop = 1e9;
   $('refresh').disabled = s.running; $('refresh').textContent = s.running ? '更新中…' : '🔄 更新数据';
   if (s.running) setTimeout(poll, 1500); else load();
 }
 
-$('refresh').onclick = async () => { await fetch('api/refresh', { method: 'POST' }); setTimeout(poll, 300); };
+function logStatic(msg) {
+  $('log').style.display = 'block';
+  $('log').textContent = `[${new Date().toLocaleTimeString('zh-CN')}] ${msg}\n` + ($('log').textContent || '');
+}
+
+async function triggerGitHubUpdate(token) {
+  $('refresh').disabled = true; $('refresh').textContent = '触发中…';
+  $('log').textContent = '';
+  logStatic('正在触发 GitHub Actions 抓取最新数据…');
+  try {
+    const r = await fetch(`https://api.github.com/repos/${GH_REPO}/actions/workflows/${GH_WORKFLOW}/dispatches`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ref: 'main' }),
+    });
+    if (!r.ok) {
+      const txt = await r.text();
+      if (r.status === 401 || r.status === 403) { openStaticRefreshModal(); throw new Error('令牌无效或缺少 workflow 权限，请在弹窗中重新设置'); }
+      throw new Error(`触发失败 (HTTP ${r.status}): ${txt.slice(0, 120)}`);
+    }
+    logStatic('已成功触发后台更新，约需 1.5～2 分钟，正在跟踪进度…');
+    $('refresh').textContent = '后台更新中…';
+    pollGitHubRun(Date.now());
+  } catch (e) {
+    logStatic('❌ ' + e.message);
+    $('refresh').disabled = false; $('refresh').textContent = '🔄 更新数据';
+  }
+}
+
+async function pollGitHubRun(sinceMs) {
+  if (ghPolling) return;
+  ghPolling = true;
+  const start = Date.now();
+  try {
+    while (Date.now() - start < 240000) {
+      await new Promise(r => setTimeout(r, 6000));
+      const r = await fetch(`https://api.github.com/repos/${GH_REPO}/actions/workflows/${GH_WORKFLOW}/runs?per_page=1&t=${Date.now()}`);
+      if (!r.ok) continue;
+      const run = (await r.json()).workflow_runs?.[0];
+      if (!run || new Date(run.created_at).getTime() < sinceMs - 15000) {
+        logStatic('等待 GitHub 分配任务…');
+        continue;
+      }
+      if (run.status === 'completed') {
+        if (run.conclusion === 'success') {
+          logStatic('后台更新与发布完成，正在刷新页面数据…');
+          await new Promise(r => setTimeout(r, 3000));
+          await load();
+          logStatic('✅ 已加载最新数据');
+        } else {
+          logStatic(`⚠ 后台任务结束（状态：${run.conclusion}），可在 GitHub Actions 查看日志`);
+        }
+        break;
+      }
+      logStatic(`后台运行中（状态：${run.status}）…`);
+    }
+  } finally {
+    ghPolling = false;
+    $('refresh').disabled = false; $('refresh').textContent = '🔄 更新数据';
+  }
+}
+
+function openStaticRefreshModal() {
+  const saved = localStorage.getItem(GH_TOKEN_KEY) || '';
+  $('modal').innerHTML = `
+    <div class="top">
+      <div><h2>更新数据（公网版）</h2>
+        <div class="sub">公网网页运行在 GitHub Pages 上，点击更新会触发 GitHub Actions 重新抓取最新财报与市值（约 1.5～2 分钟）</div></div>
+      <button class="close" onclick="closeDetail()">×</button>
+    </div>
+    <div class="sec">
+      <h3>方式一：一键网页直接触发（推荐，手机也能点）</h3>
+      <div class="sub">只需填一次你的 GitHub 令牌（需勾选 <b>workflow</b> 权限），仅保存在当前浏览器本地，不会上传。</div>
+      <input id="ghTok" class="token-in" type="password" placeholder="粘贴 ghp_ 开头的 GitHub 令牌" value="${saved.replace(/"/g, '&quot;')}">
+      <div class="btn-row">
+        <button id="goGh" class="primary" type="button">🚀 保存并立即更新</button>
+        ${saved ? '<button id="delTok" type="button">清除已存令牌</button>' : ''}
+        <a href="https://github.com/settings/tokens/new?scopes=workflow&description=pe-refresh" target="_blank" style="align-self:center;font-size:12px">生成令牌 ↗</a>
+      </div>
+    </div>
+    <div class="sec">
+      <h3>方式二：不填令牌，手动操作</h3>
+      <div class="btn-row">
+        <a href="https://github.com/${GH_REPO}/actions/workflows/${GH_WORKFLOW}" target="_blank"><button type="button">去 GitHub 点 Run workflow ↗</button></a>
+        <button id="reloadJson" type="button">仅重新加载最新结果</button>
+      </div>
+    </div>`;
+  $('mask').classList.add('show');
+  document.body.style.overflow = 'hidden';
+  $('goGh').onclick = () => {
+    const t = $('ghTok').value.trim();
+    if (!t) return alert('请先粘贴 GitHub 令牌');
+    localStorage.setItem(GH_TOKEN_KEY, t);
+    closeDetail();
+    triggerGitHubUpdate(t);
+  };
+  const dt = $('delTok');
+  if (dt) dt.onclick = () => { localStorage.removeItem(GH_TOKEN_KEY); $('ghTok').value = ''; dt.remove(); };
+  $('reloadJson').onclick = async () => { closeDetail(); await load(); logStatic('已重新加载线上最新数据'); };
+}
+
+$('refresh').onclick = async () => {
+  if (!STATIC) { await fetch('api/refresh', { method: 'POST' }); setTimeout(poll, 300); return; }
+  const tok = localStorage.getItem(GH_TOKEN_KEY);
+  if (tok) {
+    // 已有令牌直接触发；若想改令牌可在长按/右键或报错后重设，这里也给个直接入口
+    triggerGitHubUpdate(tok);
+  } else {
+    openStaticRefreshModal();
+  }
+};
+$('refresh').oncontextmenu = (e) => { if (STATIC) { e.preventDefault(); openStaticRefreshModal(); } };
 $('csv').onclick = () => {
   const rows = filtered();
   const F = [['市场', x => x.market], ['代码', x => x.code], ['名称', x => x.name], ['行业', x => x.industry],
