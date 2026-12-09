@@ -25,13 +25,15 @@
   main { padding:14px 28px 40px; }
   .hint { color:var(--muted); font-size:12px; margin-bottom:8px; }
   .wrap { overflow-x:auto; border-radius:10px; border:1px solid var(--line); }
-  table { width:100%; border-collapse:collapse; font-size:13px; background:var(--card); }
-  th, td { padding:9px 10px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
-  th { color:var(--muted); font-weight:500; cursor:grab; user-select:none; background:#1b1f27; }
+  table { border-collapse:collapse; table-layout:fixed; font-size:13px; background:var(--card); }
+  th, td { padding:9px 10px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  th { position:relative; color:var(--muted); font-weight:500; cursor:grab; user-select:none; background:#1b1f27; }
   th:active { cursor:grabbing; }
   th.dragging { opacity:.4; }
   th.drop-l { box-shadow:inset 3px 0 0 var(--accent); }
   th.drop-r { box-shadow:inset -3px 0 0 var(--accent); }
+  .col-resizer { position:absolute; top:0; right:0; width:8px; height:100%; cursor:col-resize; z-index:2; touch-action:none; }
+  .col-resizer:hover::after, .col-resizer.active::after { content:''; position:absolute; top:18%; bottom:18%; right:2px; width:2px; background:var(--accent); border-radius:2px; }
   th:hover { color:var(--text); }
   th small { display:block; font-size:10px; color:#5f6880; font-weight:400; }
   td.l, th.l { text-align:left; }
@@ -138,13 +140,13 @@
   <button id="refresh" class="primary">🔄 更新数据</button>
 </div>
 <div id="log"></div>
-<main><div class="chips" id="chips" style="display:none"></div><div class="hint">点击任意一行查看公司详细数据 · 拖动表头可调整列顺序 <a href="#" id="resetCols" style="display:none;margin-left:6px">重置列序</a> · 金额单位：亿（港股为报表原币种）</div><div id="table"></div></main>
+<main><div class="chips" id="chips" style="display:none"></div><div class="hint">点击任意一行查看公司详细数据 · 拖动表头调顺序，拖动表头右边缘调列宽 <a href="#" id="resetCols" style="display:none;margin-left:6px">重置列序与列宽</a> · 金额单位：亿（港股为报表原币种）</div><div id="table"></div></main>
 
 <div id="mask"><div class="modal" id="modal"></div></div>
 
 <script>
 let DATA = null, sortKey = 'pe', sortAsc = true, VIEW = [];
-const EXCL_KEY = 'pe_excluded_industries_v1', GH_TOKEN_KEY = 'pe_gh_token_v1', COL_KEY = 'pe_col_order_v1';
+const EXCL_KEY = 'pe_excluded_industries_v1', GH_TOKEN_KEY = 'pe_gh_token_v1', COL_KEY = 'pe_col_order_v1', WIDTH_KEY = 'pe_col_widths_v1';
 const GH_REPO = 'qianbin521612-alt/pe', GH_WORKFLOW = 'update.yml';
 // 部署完 Cloudflare Worker 后，把 Worker 网址填在这里（例如 'https://pe-refresh.你的子域.workers.dev'）
 const WORKER_URL = 'https://bitter-cherry-4312.qianbin521612.workers.dev';
@@ -171,24 +173,24 @@ const n2 = (v) => v == null ? '-' : Number(v).toFixed(2);
 const pc = (v) => v == null ? '-' : Number(v).toFixed(1) + '%';
 const pct = (v) => v == null ? '-' : `<span class="${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '+' : ''}${v.toFixed(1)}%</span>`;
 const COL_DEFS = [
-  { k: 'code', t: '代码', c: 'l', cell: x => `<a href="${link(x)}" target="_blank" onclick="event.stopPropagation()">${x.code}</a>` },
-  { k: 'name', t: '名称', c: 'l', cell: x => `${newBadge(x)}${x.name}<span class="tag ${x.market === 'HK' ? 'hk' : 'a'}">${x.market === 'HK' ? '港' : 'A'}</span>${x.turnaround ? '<span class="tag">扭亏/低基数</span>' : ''}${bigGap(x) ? '<span class="tag warn">非经常损益大</span>' : ''}` },
-  { k: 'industry', t: '行业', c: 'l', cell: x => indOf(x) },
-  { k: 'pe', t: '动态PE', cell: x => `<b>${x.pe.toFixed(2)}</b>` },
-  { k: 'pb', t: 'PB', cell: x => n2(x.pb) },
-  { k: 'cap', t: '总市值', s: '亿', cell: x => yi(x.cap) },
-  { k: 'q', t: '单季扣非', s: '亿', cell: x => yi(x.q) },
-  { k: 'yoy', t: '扣非同比', cell: x => pct(x.yoy) },
-  { k: 'qoq', t: '扣非环比', cell: x => pct(x.qoq) },
-  { k: 'np', t: '单季归母', s: '含非经常', cell: x => yi(x.np) },
-  { k: 'rev', t: '单季营收', s: '亿', cell: x => yi(x.rev) },
-  { k: 'revYoy', t: '营收同比', cell: x => pct(x.revYoy) },
-  { k: 'debtRatio', t: '负债率', cell: x => pc(x.debtRatio) },
-  { k: 'roe', t: 'ROE', cell: x => pc(x.roe) },
+  { k: 'code', t: '代码', c: 'l', w: 96, cell: x => `<a href="${link(x)}" target="_blank" onclick="event.stopPropagation()">${x.code}</a>` },
+  { k: 'name', t: '名称', c: 'l', w: 220, cell: x => `${newBadge(x)}${x.name}<span class="tag ${x.market === 'HK' ? 'hk' : 'a'}">${x.market === 'HK' ? '港' : 'A'}</span>${x.turnaround ? '<span class="tag">扭亏/低基数</span>' : ''}${bigGap(x) ? '<span class="tag warn">非经常损益大</span>' : ''}` },
+  { k: 'industry', t: '行业', c: 'l', w: 96, cell: x => indOf(x) },
+  { k: 'pe', t: '动态PE', w: 82, cell: x => `<b>${x.pe.toFixed(2)}</b>` },
+  { k: 'pb', t: 'PB', w: 68, cell: x => n2(x.pb) },
+  { k: 'cap', t: '总市值', s: '亿', w: 88, cell: x => yi(x.cap) },
+  { k: 'q', t: '单季扣非', s: '亿', w: 92, cell: x => yi(x.q) },
+  { k: 'yoy', t: '扣非同比', w: 90, cell: x => pct(x.yoy) },
+  { k: 'qoq', t: '扣非环比', w: 90, cell: x => pct(x.qoq) },
+  { k: 'np', t: '单季归母', s: '含非经常', w: 92, cell: x => yi(x.np) },
+  { k: 'rev', t: '单季营收', s: '亿', w: 92, cell: x => yi(x.rev) },
+  { k: 'revYoy', t: '营收同比', w: 90, cell: x => pct(x.revYoy) },
+  { k: 'debtRatio', t: '负债率', w: 78, cell: x => pc(x.debtRatio) },
+  { k: 'roe', t: 'ROE', w: 74, cell: x => pc(x.roe) },
 ];
 const DEFAULT_ORDER = COL_DEFS.map(c => c.k);
 const COL_MAP = new Map(COL_DEFS.map(c => [c.k, c]));
-let colOrder = [...DEFAULT_ORDER];
+let colOrder = [...DEFAULT_ORDER], colWidths = {};
 try {
   const saved = JSON.parse(localStorage.getItem(COL_KEY) || 'null');
   if (Array.isArray(saved)) {
@@ -197,9 +199,15 @@ try {
     if (valid.length) colOrder = [...valid, ...missing];
   }
 } catch {}
+try {
+  const w = JSON.parse(localStorage.getItem(WIDTH_KEY) || 'null');
+  if (w && typeof w === 'object') colWidths = w;
+} catch {}
 const saveColOrder = () => { try { localStorage.setItem(COL_KEY, JSON.stringify(colOrder)); } catch {} };
-const isCustomOrder = () => colOrder.some((k, i) => k !== DEFAULT_ORDER[i]);
-$('resetCols').onclick = (e) => { e.preventDefault(); colOrder = [...DEFAULT_ORDER]; saveColOrder(); render(); };
+const saveColWidths = () => { try { localStorage.setItem(WIDTH_KEY, JSON.stringify(colWidths)); } catch {} };
+const colW = (k) => colWidths[k] || COL_MAP.get(k)?.w || 90;
+const isCustomCols = () => colOrder.some((k, i) => k !== DEFAULT_ORDER[i]) || Object.keys(colWidths).length > 0;
+$('resetCols').onclick = (e) => { e.preventDefault(); colOrder = [...DEFAULT_ORDER]; colWidths = {}; saveColOrder(); saveColWidths(); render(); };
 
 function baseFiltered() {
   if (!DATA) return [];
@@ -280,15 +288,57 @@ function render() {
       <div class="stat"><span>港股(有季报) 可比 / 双增长</span><b>${s.hkBase} / ${s.hkGrow}</b></div>
       <div class="stat"><span>当前筛选结果</span><b>${rows.length} <small style="font-size:12px;color:var(--muted)">A ${nA} · 港 ${nH}</small></b></div>`;
   }
-  $('resetCols').style.display = isCustomOrder() ? 'inline' : 'none';
+  $('resetCols').style.display = isCustomCols() ? 'inline' : 'none';
   if (!rows.length) { $('table').innerHTML = `<div class="empty">${DATA ? '没有符合条件的公司' : '暂无数据，请点击「更新数据」'}</div>`; return; }
   const activeCols = colOrder.map(k => COL_MAP.get(k));
-  const head = activeCols.map(col => `<th class="${col.c || ''}" data-k="${col.k}" draggable="true" title="点击排序，拖动可调整列顺序">${col.t}${sortKey === col.k ? (sortAsc ? ' ▲' : ' ▼') : ''}${col.s ? `<small>${col.s}</small>` : ''}</th>`).join('');
+  const totalW = activeCols.reduce((s, c) => s + colW(c.k), 0);
+  const colgroup = `<colgroup>${activeCols.map(c => `<col data-k="${c.k}" style="width:${colW(c.k)}px">`).join('')}</colgroup>`;
+  const head = activeCols.map(col => `<th class="${col.c || ''}" data-k="${col.k}" draggable="true" title="点击排序，拖动表头调顺序，拖动右边缘调列宽">${col.t}${sortKey === col.k ? (sortAsc ? ' ▲' : ' ▼') : ''}${col.s ? `<small>${col.s}</small>` : ''}<span class="col-resizer" data-k="${col.k}"></span></th>`).join('');
   const body = rows.map((x, i) => `<tr data-i="${i}">${activeCols.map(col => `<td class="${col.c || ''}">${col.cell(x)}</td>`).join('')}</tr>`).join('');
-  $('table').innerHTML = `<div class="wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
-  let dragKey = null;
+  $('table').innerHTML = `<div class="wrap"><table style="width:${totalW}px;min-width:100%">${colgroup}<thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+  const tbl = $('table').querySelector('table');
+  let dragKey = null, justResized = false;
+  document.querySelectorAll('.col-resizer').forEach(resizer => {
+    const k = resizer.dataset.k;
+    const th = resizer.parentElement;
+    const colEl = tbl.querySelector(`col[data-k="${k}"]`);
+    const startResize = (clientX) => {
+      const startW = th.offsetWidth;
+      const baseTableW = tbl.offsetWidth;
+      th.draggable = false;
+      resizer.classList.add('active');
+      const onMove = (x) => {
+        const w = Math.max(52, Math.round(startW + (x - clientX)));
+        colEl.style.width = w + 'px';
+        tbl.style.width = (baseTableW + (w - startW)) + 'px';
+        colWidths[k] = w;
+      };
+      const onEnd = () => {
+        resizer.classList.remove('active');
+        th.draggable = true;
+        justResized = true; setTimeout(() => { justResized = false; }, 0);
+        saveColWidths();
+        $('resetCols').style.display = isCustomCols() ? 'inline' : 'none';
+        window.removeEventListener('mousemove', mm);
+        window.removeEventListener('mouseup', onEnd);
+        window.removeEventListener('touchmove', tm);
+        window.removeEventListener('touchend', onEnd);
+      };
+      const mm = (ev) => onMove(ev.clientX);
+      const tm = (ev) => { if (ev.touches[0]) { ev.preventDefault(); onMove(ev.touches[0].clientX); } };
+      window.addEventListener('mousemove', mm);
+      window.addEventListener('mouseup', onEnd);
+      window.addEventListener('touchmove', tm, { passive: false });
+      window.addEventListener('touchend', onEnd);
+    };
+    resizer.onmousedown = (e) => { e.stopPropagation(); e.preventDefault(); startResize(e.clientX); };
+    resizer.ontouchstart = (e) => { if (e.touches[0]) { e.stopPropagation(); e.preventDefault(); startResize(e.touches[0].clientX); } };
+    resizer.onclick = (e) => e.stopPropagation();
+    resizer.ondblclick = (e) => { e.stopPropagation(); delete colWidths[k]; saveColWidths(); render(); };
+  });
   document.querySelectorAll('th').forEach(th => {
     th.onclick = () => {
+      if (justResized) return;
       const k = th.dataset.k; sortAsc = sortKey === k ? !sortAsc : (k === 'pe' || k === 'pb' || k === 'debtRatio'); sortKey = k; render();
     };
     th.ondragstart = (e) => { dragKey = th.dataset.k; th.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragKey); };
