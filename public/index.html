@@ -75,6 +75,18 @@
   .ind-box { position:relative; display:inline-block; }
   .ind-btn.active { border-color:var(--accent); color:#9bc0ff; }
   .ind-panel { display:none; position:absolute; top:calc(100% + 6px); left:0; width:260px; max-width:calc(100vw - 24px); background:#1b1f27; border:1px solid var(--line); border-radius:10px; padding:10px; z-index:20; box-shadow:0 12px 30px rgba(0,0,0,.5); }
+  .col-panel { width:440px; }
+  .col-presets { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:8px; }
+  .col-presets button { padding:3px 8px; font-size:11px; border-radius:6px; background:#232836; }
+  .col-presets button:hover { border-color:var(--accent); color:#fff; }
+  .col-list { max-height:360px; overflow-y:auto; padding-right:2px; }
+  .col-grp { margin-bottom:10px; }
+  .col-grp-h { display:flex; justify-content:space-between; align-items:center; font-size:11px; color:var(--accent); font-weight:600; padding:3px 4px; border-bottom:1px solid var(--line); margin-bottom:4px; }
+  .col-grp-h a { font-size:11px; color:var(--muted); cursor:pointer; }
+  .col-grp-h a:hover { color:var(--text); }
+  .col-grid { display:grid; grid-template-columns:1fr 1fr; gap:2px 6px; }
+  .col-item { display:flex !important; align-items:center; gap:6px; padding:4px 5px; border-radius:5px; cursor:pointer; color:var(--text) !important; font-size:12px !important; }
+  .col-item:hover { background:#252b38; }
   .ind-panel.show { display:block; }
   .ind-panel input[type=text] { width:100%; margin-bottom:8px; }
   .ind-acts { display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; font-size:12px; color:var(--muted); }
@@ -141,6 +153,21 @@
       <div class="ind-list" id="indList"></div>
     </div>
   </div>
+  <div class="ind-box" id="colBox">
+    <button id="colBtn" class="ind-btn" type="button">自定义列 ▾</button>
+    <div class="ind-panel col-panel" id="colPanel">
+      <div class="col-presets" id="colPresets"></div>
+      <input id="colQ" type="text" placeholder="搜索财务指标（如 毛利率 / 现金流 / 负债 / 股息率）…">
+      <div class="ind-acts">
+        <span id="colInfo">勾选要显示的列</span>
+        <div>
+          <button id="colReset" type="button">恢复默认</button>
+          <button id="colClose" type="button">完成</button>
+        </div>
+      </div>
+      <div class="col-list" id="colList"></div>
+    </div>
+  </div>
   <label>搜索 <input id="q" placeholder="代码/名称/行业" style="width:120px"></label>
   <span style="flex:1"></span>
   <button id="csv">导出 CSV</button>
@@ -154,7 +181,7 @@
 
 <script>
 let DATA = null, sortKey = 'pe', sortAsc = true, VIEW = [];
-const EXCL_KEY = 'pe_excluded_industries_v1', GH_TOKEN_KEY = 'pe_gh_token_v1', COL_KEY = 'pe_col_order_v1', WIDTH_KEY = 'pe_col_widths_v1';
+const EXCL_KEY = 'pe_excluded_industries_v1', GH_TOKEN_KEY = 'pe_gh_token_v1', COL_KEY = 'pe_col_order_v1', WIDTH_KEY = 'pe_col_widths_v1', VIS_KEY = 'pe_visible_cols_v1';
 const GH_REPO = 'qianbin521612-alt/pe', GH_WORKFLOW = 'update.yml';
 // 部署完 Cloudflare Worker 后，把 Worker 网址填在这里（例如 'https://pe-refresh.你的子域.workers.dev'）
 const WORKER_URL = 'https://bitter-cherry-4312.qianbin521612.workers.dev';
@@ -180,25 +207,86 @@ const yi = (v) => v == null ? '-' : (v / 1e8).toFixed(2);
 const n2 = (v) => v == null ? '-' : Number(v).toFixed(2);
 const pc = (v) => v == null ? '-' : Number(v).toFixed(1) + '%';
 const pct = (v) => v == null ? '-' : `<span class="${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '+' : ''}${v.toFixed(1)}%</span>`;
+const n1 = (v) => v == null ? '-' : Number(v).toFixed(1);
 const COL_DEFS = [
-  { k: 'code', t: '代码', c: 'l', w: 96, cell: x => `<a href="${link(x)}" target="_blank" onclick="event.stopPropagation()">${x.code}</a>` },
-  { k: 'name', t: '名称', c: 'l', w: 220, cell: x => `${newBadge(x)}${x.name}<span class="tag ${x.market === 'HK' ? 'hk' : 'a'}">${x.market === 'HK' ? '港' : 'A'}</span>${x.turnaround ? '<span class="tag">扭亏/低基数</span>' : ''}${bigGap(x) ? '<span class="tag warn">非经常损益大</span>' : ''}` },
-  { k: 'industry', t: '行业', c: 'l', w: 96, cell: x => indOf(x) },
-  { k: 'pe', t: '动态PE', w: 82, cell: x => `<b>${x.pe.toFixed(2)}</b>` },
-  { k: 'pb', t: 'PB', w: 68, cell: x => n2(x.pb) },
-  { k: 'cap', t: '总市值', s: '亿', w: 88, cell: x => yi(x.cap) },
-  { k: 'q', t: '单季扣非', s: '亿', w: 92, cell: x => yi(x.q) },
-  { k: 'yoy', t: '扣非同比', w: 90, cell: x => pct(x.yoy) },
-  { k: 'qoq', t: '扣非环比', w: 90, cell: x => pct(x.qoq) },
-  { k: 'np', t: '单季归母', s: '含非经常', w: 92, cell: x => yi(x.np) },
-  { k: 'rev', t: '单季营收', s: '亿', w: 92, cell: x => yi(x.rev) },
-  { k: 'revYoy', t: '营收同比', w: 90, cell: x => pct(x.revYoy) },
-  { k: 'debtRatio', t: '负债率', w: 78, cell: x => pc(x.debtRatio) },
-  { k: 'roe', t: 'ROE', w: 74, cell: x => pc(x.roe) },
+  // 基本信息
+  { g: '基本信息', k: 'code', t: '代码', c: 'l', w: 92, cell: x => `<a href="${link(x)}" target="_blank" onclick="event.stopPropagation()">${x.code}</a>`, csv: x => x.code },
+  { g: '基本信息', k: 'name', t: '名称', c: 'l', w: 220, cell: x => `${newBadge(x)}${x.name}<span class="tag ${x.market === 'HK' ? 'hk' : 'a'}">${x.market === 'HK' ? '港' : 'A'}</span>${x.turnaround ? '<span class="tag">扭亏/低基数</span>' : ''}${bigGap(x) ? '<span class="tag warn">非经常损益大</span>' : ''}`, csv: x => x.name },
+  { g: '基本信息', k: 'industry', t: '行业', c: 'l', w: 92, cell: x => indOf(x), csv: x => indOf(x) },
+  { g: '基本信息', k: 'notice', t: '公告日', c: 'l', w: 96, cell: x => x.notice || '-', csv: x => x.notice || '' },
+  // 行情与估值
+  { g: '行情与估值', k: 'price', t: '现价', w: 72, cell: x => n2(x.price), csv: x => x.price ?? '' },
+  { g: '行情与估值', k: 'changePct', t: '涨跌幅', w: 78, cell: x => pct(x.changePct), csv: x => x.changePct?.toFixed(2) ?? '' },
+  { g: '行情与估值', k: 'cap', t: '总市值', s: '亿', w: 88, cell: x => yi(x.cap), csv: x => yi(x.cap) },
+  { g: '行情与估值', k: 'floatCap', t: '流通市值', s: '亿', w: 88, cell: x => yi(x.floatCap), csv: x => yi(x.floatCap) },
+  { g: '行情与估值', k: 'pe', t: '动态PE', s: '扣非×4', w: 82, cell: x => `<b>${x.pe.toFixed(2)}</b>`, csv: x => x.pe.toFixed(2) },
+  { g: '行情与估值', k: 'peTTM', t: 'PE(TTM)', w: 78, cell: x => n2(x.peTTM), csv: x => n2(x.peTTM) },
+  { g: '行情与估值', k: 'peLyr', t: '静PE', w: 72, cell: x => n2(x.peLyr), csv: x => n2(x.peLyr) },
+  { g: '行情与估值', k: 'pb', t: 'PB', w: 66, cell: x => n2(x.pb), csv: x => n2(x.pb) },
+  { g: '行情与估值', k: 'ps', t: 'PS(TTM)', w: 74, cell: x => n2(x.ps), csv: x => n2(x.ps) },
+  { g: '行情与估值', k: 'pcf', t: 'PCF(TTM)', w: 78, cell: x => n2(x.pcf), csv: x => n2(x.pcf) },
+  { g: '行情与估值', k: 'peg', t: 'PEG', w: 68, cell: x => n2(x.peg), csv: x => n2(x.peg) },
+  { g: '行情与估值', k: 'dividendYield', t: '股息率', w: 74, cell: x => pc(x.dividendYield), csv: x => x.dividendYield?.toFixed(2) ?? '' },
+  // 利润表·利润
+  { g: '利润表·利润', k: 'q', t: '单季扣非', s: '亿', w: 90, cell: x => yi(x.q), csv: x => yi(x.q) },
+  { g: '利润表·利润', k: 'qPrev', t: '上季扣非', s: '亿', w: 90, cell: x => yi(x.qPrev), csv: x => yi(x.qPrev) },
+  { g: '利润表·利润', k: 'qLy', t: '去年同季', s: '亿', w: 90, cell: x => yi(x.qLy), csv: x => yi(x.qLy) },
+  { g: '利润表·利润', k: 'yoy', t: '扣非同比', w: 88, cell: x => pct(x.yoy), csv: x => x.yoy?.toFixed(1) ?? '' },
+  { g: '利润表·利润', k: 'qoq', t: '扣非环比', w: 88, cell: x => pct(x.qoq), csv: x => x.qoq?.toFixed(1) ?? '' },
+  { g: '利润表·利润', k: 'np', t: '单季归母', s: '含非经常', w: 90, cell: x => yi(x.np), csv: x => yi(x.np) },
+  { g: '利润表·利润', k: 'npYoy', t: '归母同比', w: 88, cell: x => pct(x.npYoy), csv: x => x.npYoy?.toFixed(1) ?? '' },
+  { g: '利润表·利润', k: 'nonRecurring', t: '非经常损益', s: '单季亿', w: 90, cell: x => yi(x.nonRecurring), csv: x => yi(x.nonRecurring) },
+  { g: '利润表·利润', k: 'coreCum', t: '累计扣非', s: '亿', w: 90, cell: x => yi(x.coreCum), csv: x => yi(x.coreCum) },
+  { g: '利润表·利润', k: 'coreCumYoy', t: '累计扣非同比', w: 96, cell: x => pct(x.coreCumYoy), csv: x => x.coreCumYoy?.toFixed(1) ?? '' },
+  { g: '利润表·利润', k: 'npCum', t: '累计归母', s: '亿', w: 90, cell: x => yi(x.npCum), csv: x => yi(x.npCum) },
+  { g: '利润表·利润', k: 'npCumYoy', t: '累计归母同比', w: 96, cell: x => pct(x.npCumYoy), csv: x => x.npCumYoy?.toFixed(1) ?? '' },
+  { g: '利润表·利润', k: 'eps', t: 'EPS', s: '累计', w: 72, cell: x => n2(x.eps), csv: x => n2(x.eps) },
+  // 利润表·营收与盈利
+  { g: '利润表·营收与盈利', k: 'rev', t: '单季营收', s: '亿', w: 90, cell: x => yi(x.rev), csv: x => yi(x.rev) },
+  { g: '利润表·营收与盈利', k: 'revYoy', t: '营收同比', w: 88, cell: x => pct(x.revYoy), csv: x => x.revYoy?.toFixed(1) ?? '' },
+  { g: '利润表·营收与盈利', k: 'revQoq', t: '营收环比', w: 88, cell: x => pct(x.revQoq), csv: x => x.revQoq?.toFixed(1) ?? '' },
+  { g: '利润表·营收与盈利', k: 'revCum', t: '累计营收', s: '亿', w: 90, cell: x => yi(x.revCum), csv: x => yi(x.revCum) },
+  { g: '利润表·营收与盈利', k: 'revCumYoy', t: '累计营收同比', w: 96, cell: x => pct(x.revCumYoy), csv: x => x.revCumYoy?.toFixed(1) ?? '' },
+  { g: '利润表·营收与盈利', k: 'grossMargin', t: '毛利率', w: 76, cell: x => pc(x.grossMargin), csv: x => x.grossMargin?.toFixed(1) ?? '' },
+  { g: '利润表·营收与盈利', k: 'netMargin', t: '净利率', w: 76, cell: x => pc(x.netMargin), csv: x => x.netMargin?.toFixed(1) ?? '' },
+  { g: '利润表·营收与盈利', k: 'roe', t: 'ROE', w: 70, cell: x => pc(x.roe), csv: x => x.roe?.toFixed(1) ?? '' },
+  { g: '利润表·营收与盈利', k: 'roa', t: 'ROA', w: 70, cell: x => pc(x.roa), csv: x => x.roa?.toFixed(1) ?? '' },
+  { g: '利润表·营收与盈利', k: 'roic', t: 'ROIC', w: 72, cell: x => pc(x.roic), csv: x => x.roic?.toFixed(1) ?? '' },
+  // 资产负债表
+  { g: '资产负债表', k: 'totalAssets', t: '总资产', s: '亿', w: 92, cell: x => yi(x.totalAssets), csv: x => yi(x.totalAssets) },
+  { g: '资产负债表', k: 'totalLiab', t: '总负债', s: '亿', w: 92, cell: x => yi(x.totalLiab), csv: x => yi(x.totalLiab) },
+  { g: '资产负债表', k: 'debtRatio', t: '负债率', w: 76, cell: x => pc(x.debtRatio), csv: x => x.debtRatio?.toFixed(1) ?? '' },
+  { g: '资产负债表', k: 'intDebtRatio', t: '有息负债率', w: 88, cell: x => pc(x.intDebtRatio), csv: x => x.intDebtRatio?.toFixed(1) ?? '' },
+  { g: '资产负债表', k: 'equity', t: '归母净资产', s: '亿', w: 94, cell: x => yi(x.equity), csv: x => yi(x.equity) },
+  { g: '资产负债表', k: 'bps', t: '每股净资产', w: 86, cell: x => n2(x.bps), csv: x => n2(x.bps) },
+  { g: '资产负债表', k: 'currentRatio', t: '流动比率', w: 78, cell: x => n2(x.currentRatio), csv: x => n2(x.currentRatio) },
+  { g: '资产负债表', k: 'quickRatio', t: '速动比率', w: 78, cell: x => n2(x.quickRatio), csv: x => n2(x.quickRatio) },
+  { g: '资产负债表', k: 'cashRatio', t: '现金比率', w: 78, cell: x => n2(x.cashRatio), csv: x => n2(x.cashRatio) },
+  { g: '资产负债表', k: 'equityMult', t: '权益乘数', w: 78, cell: x => n2(x.equityMult), csv: x => n2(x.equityMult) },
+  // 现金流与营运
+  { g: '现金流与营运', k: 'ocfCum', t: '经营现金流', s: '累计亿', w: 94, cell: x => yi(x.ocfCum), csv: x => yi(x.ocfCum) },
+  { g: '现金流与营运', k: 'ocfPs', t: '每股现金流', w: 86, cell: x => n2(x.ocfPs), csv: x => n2(x.ocfPs) },
+  { g: '现金流与营运', k: 'ocfToRev', t: '现金流/营收', w: 88, cell: x => pc(x.ocfToRev), csv: x => x.ocfToRev?.toFixed(1) ?? '' },
+  { g: '现金流与营运', k: 'cashToRev', t: '销售收现比', w: 88, cell: x => pc(x.cashToRev), csv: x => x.cashToRev?.toFixed(1) ?? '' },
+  { g: '现金流与营运', k: 'fcff', t: '自由现金流', s: '亿', w: 92, cell: x => yi(x.fcff), csv: x => yi(x.fcff) },
+  { g: '现金流与营运', k: 'cash', t: '期末现金', s: '港股亿', w: 88, cell: x => yi(x.cash), csv: x => yi(x.cash) },
+  { g: '现金流与营运', k: 'invDays', t: '存货周转', s: '天', w: 80, cell: x => n1(x.invDays), csv: x => n1(x.invDays) },
+  { g: '现金流与营运', k: 'arDays', t: '应收周转', s: '天', w: 80, cell: x => n1(x.arDays), csv: x => n1(x.arDays) },
+  { g: '现金流与营运', k: 'assetTurn', t: '资产周转率', w: 84, cell: x => n2(x.assetTurn), csv: x => n2(x.assetTurn) },
+  { g: '现金流与营运', k: 'opCycle', t: '营业周期', s: '天', w: 80, cell: x => n1(x.opCycle), csv: x => n1(x.opCycle) },
+];
+const DEFAULT_VISIBLE = ['code', 'name', 'industry', 'pe', 'pb', 'cap', 'q', 'yoy', 'qoq', 'np', 'rev', 'revYoy', 'debtRatio', 'roe'];
+const COL_PRESETS = [
+  ['默认精简', DEFAULT_VISIBLE],
+  ['估值视角', ['code', 'name', 'industry', 'price', 'changePct', 'cap', 'pe', 'peTTM', 'peLyr', 'pb', 'ps', 'pcf', 'peg', 'dividendYield', 'roe']],
+  ['成长盈利', ['code', 'name', 'industry', 'pe', 'q', 'yoy', 'qoq', 'rev', 'revYoy', 'revQoq', 'grossMargin', 'netMargin', 'roe', 'roa', 'roic', 'ocfCum']],
+  ['资产偿债', ['code', 'name', 'industry', 'pe', 'pb', 'totalAssets', 'totalLiab', 'debtRatio', 'intDebtRatio', 'equity', 'currentRatio', 'quickRatio', 'ocfCum', 'fcff']],
+  ['全部展开', COL_DEFS.map(c => c.k)],
 ];
 const DEFAULT_ORDER = COL_DEFS.map(c => c.k);
 const COL_MAP = new Map(COL_DEFS.map(c => [c.k, c]));
-let colOrder = [...DEFAULT_ORDER], colWidths = {};
+const COL_GROUPS = [...new Set(COL_DEFS.map(c => c.g))];
+let colOrder = [...DEFAULT_ORDER], colWidths = {}, visibleCols = new Set(DEFAULT_VISIBLE);
 try {
   const saved = JSON.parse(localStorage.getItem(COL_KEY) || 'null');
   if (Array.isArray(saved)) {
@@ -211,11 +299,64 @@ try {
   const w = JSON.parse(localStorage.getItem(WIDTH_KEY) || 'null');
   if (w && typeof w === 'object') colWidths = w;
 } catch {}
+try {
+  const v = JSON.parse(localStorage.getItem(VIS_KEY) || 'null');
+  if (Array.isArray(v)) {
+    const valid = v.filter(k => COL_MAP.has(k));
+    if (valid.length) visibleCols = new Set(valid);
+  }
+} catch {}
 const saveColOrder = () => { try { localStorage.setItem(COL_KEY, JSON.stringify(colOrder)); } catch {} };
 const saveColWidths = () => { try { localStorage.setItem(WIDTH_KEY, JSON.stringify(colWidths)); } catch {} };
+const saveVisibleCols = () => { try { localStorage.setItem(VIS_KEY, JSON.stringify([...visibleCols])); } catch {} };
 const colW = (k) => colWidths[k] || COL_MAP.get(k)?.w || 90;
 const isCustomCols = () => colOrder.some((k, i) => k !== DEFAULT_ORDER[i]) || Object.keys(colWidths).length > 0;
 $('resetCols').onclick = (e) => { e.preventDefault(); colOrder = [...DEFAULT_ORDER]; colWidths = {}; saveColOrder(); saveColWidths(); render(); };
+
+function renderColUI() {
+  $('colBtn').textContent = `自定义列 (${visibleCols.size}/${COL_DEFS.length}) ▾`;
+  const isDefaultVis = visibleCols.size === DEFAULT_VISIBLE.length && DEFAULT_VISIBLE.every(k => visibleCols.has(k));
+  $('colBtn').classList.toggle('active', !isDefaultVis);
+  $('colInfo').textContent = `已选 ${visibleCols.size} / ${COL_DEFS.length} 列`;
+  if ($('colPanel').classList.contains('show')) renderColList();
+}
+
+function renderColList() {
+  $('colPresets').innerHTML = COL_PRESETS.map(([name], idx) => `<button type="button" data-p="${idx}">${name}</button>`).join('');
+  $('colPresets').querySelectorAll('button').forEach(b => b.onclick = () => {
+    const keys = COL_PRESETS[+b.dataset.p][1];
+    visibleCols = new Set(keys);
+    saveVisibleCols(); render();
+  });
+  const kw = $('colQ').value.trim().toLowerCase();
+  let html = '';
+  for (const g of COL_GROUPS) {
+    const items = COL_DEFS.filter(c => c.g === g && (!kw || c.t.toLowerCase().includes(kw) || g.toLowerCase().includes(kw)));
+    if (!items.length) continue;
+    const allOn = items.every(c => visibleCols.has(c.k));
+    html += `<div class="col-grp"><div class="col-grp-h"><span>${g}</span><a data-g="${g}">${allOn ? '取消本组' : '全选本组'}</a></div><div class="col-grid">` +
+      items.map(c => `<label class="col-item"><input type="checkbox" data-k="${c.k}" ${visibleCols.has(c.k) ? 'checked' : ''}>${c.t}</label>`).join('') +
+      '</div></div>';
+  }
+  $('colList').innerHTML = html || '<div style="padding:14px;text-align:center;color:var(--muted);font-size:12px">无匹配指标</div>';
+  $('colList').querySelectorAll('input[type=checkbox]').forEach(cb => cb.onchange = () => {
+    if (cb.checked) visibleCols.add(cb.dataset.k);
+    else if (visibleCols.size > 1) visibleCols.delete(cb.dataset.k);
+    else { cb.checked = true; return; }
+    saveVisibleCols(); render();
+  });
+  $('colList').querySelectorAll('.col-grp-h a').forEach(a => a.onclick = () => {
+    const g = a.dataset.g;
+    const items = COL_DEFS.filter(c => c.g === g);
+    const allOn = items.every(c => visibleCols.has(c.k));
+    if (allOn) {
+      for (const c of items) if (visibleCols.size > 1 && c.k !== 'name') visibleCols.delete(c.k);
+    } else {
+      for (const c of items) visibleCols.add(c.k);
+    }
+    saveVisibleCols(); render();
+  });
+}
 
 function baseFiltered() {
   if (!DATA) return [];
@@ -286,6 +427,7 @@ const bigGap = (x) => x.np != null && x.q > 0 && Math.abs(x.np - x.q) / x.q > 0.
 
 function render() {
   renderIndUI();
+  renderColUI();
   const rows = VIEW = filtered();
   const nA = rows.filter(x => x.market === 'A').length, nH = rows.length - nA;
   if (DATA) {
@@ -298,7 +440,7 @@ function render() {
   }
   $('resetCols').style.display = isCustomCols() ? 'inline' : 'none';
   if (!rows.length) { $('table').innerHTML = `<div class="empty">${DATA ? '没有符合条件的公司' : '暂无数据，请点击「更新数据」'}</div>`; return; }
-  const activeCols = colOrder.map(k => COL_MAP.get(k));
+  const activeCols = colOrder.filter(k => visibleCols.has(k)).map(k => COL_MAP.get(k));
   const head = activeCols.map(col => `<th class="${col.c || ''}" data-k="${col.k}" draggable="true" title="点击排序，拖动表头调顺序，拖动右竖线调列宽">${`<div class="th-in">${col.t}${sortKey === col.k ? (sortAsc ? ' ▲' : ' ▼') : ''}${col.s ? `<small>${col.s}</small>` : ''}</div>`}<span class="col-resizer" data-k="${col.k}" title="拖动调整列宽，双击自适应宽度"></span></th>`).join('');
   const body = rows.map((x, i) => `<tr data-i="${i}">${activeCols.map(col => `<td class="${col.c || ''}">${col.cell(x)}</td>`).join('')}</tr>`).join('');
   // 自动计算未手动调整列的最佳内容宽度（抽样前 80 行，避免数据多时卡顿）
@@ -399,7 +541,7 @@ function render() {
     resizer.ondblclick = (e) => {
       e.stopPropagation();
       const baseTableW = lockAllWidths();
-      const idx = colOrder.indexOf(k);
+      const idx = activeCols.findIndex(c => c.k === k);
       const probe = document.createElement('span');
       probe.style.cssText = 'position:fixed;visibility:hidden;white-space:nowrap;font:13px -apple-system,"Segoe UI","Microsoft YaHei",sans-serif';
       document.body.appendChild(probe);
@@ -462,25 +604,35 @@ function showDetail(x) {
         <div class="sub">${x.code} · ${x.industry || '-'} · <a href="${link(x)}" target="_blank">东方财富行情 ↗</a></div></div>
       <button class="close" onclick="closeDetail()">×</button>
     </div>
-    <div class="sec"><h3>估值</h3><div class="grid">
-      ${kv('现价', x.price ?? '-')}${kv('总市值(亿' + (hk ? '港元' : '元') + ')', yi(x.cap))}${kv('动态PE（扣非×4）', x.pe.toFixed(2))}
-      ${kv('PE(TTM)', n2(x.peTTM))}${kv('PB', n2(x.pb))}${hk ? kv('股息率', pc(x.dividendYield)) : kv('PS(TTM)', n2(x.ps))}
+    <div class="sec"><h3>估值与行情</h3><div class="grid">
+      ${kv('现价', x.price ?? '-')}${kv('涨跌幅', pct(x.changePct))}${kv('总市值(亿' + (hk ? '港元' : '元') + ')', yi(x.cap))}
+      ${kv('流通市值(亿)', yi(x.floatCap))}${kv('动态PE（扣非×4）', x.pe.toFixed(2))}${kv('PE(TTM)', n2(x.peTTM))}
+      ${kv('静PE', n2(x.peLyr))}${kv('PB', n2(x.pb))}${hk ? kv('股息率', pc(x.dividendYield)) : kv('PS(TTM)', n2(x.ps))}
+      ${kv('PCF(TTM)', n2(x.pcf))}${kv('PEG', n2(x.peg))}${kv('每股收益(累计)', n2(x.eps))}
     </div></div>
     <div class="sec"><h3>利润（${DATA.quarter} 单季，亿${cur}）</h3><div class="grid">
       ${kv(hk ? '近似扣非净利润' : '扣非净利润', yi(x.q))}${kv('扣非同比', pct(x.yoy))}${kv('扣非环比', pct(x.qoq))}
       ${kv('上季度扣非', yi(x.qPrev))}${kv('去年同季扣非', yi(x.qLy))}${kv(hk ? '股东应占溢利' : '归母净利润', yi(x.np))}
-      ${kv('归母净利润同比', pct(x.npYoy))}${kv('非经常性损益(归母−扣非)', yi(x.nonRecurring))}${kv('每股收益(累计)', n2(x.eps))}
-      ${kv('累计扣非', yi(x.coreCum))}${kv('累计归母净利润', yi(x.npCum))}${kv('累计扣非同比', pct(x.coreCumYoy))}
+      ${kv('归母净利润同比', pct(x.npYoy))}${kv('非经常性损益(归母−扣非)', yi(x.nonRecurring))}${kv('累计扣非', yi(x.coreCum))}
+      ${kv('累计扣非同比', pct(x.coreCumYoy))}${kv('累计归母净利润', yi(x.npCum))}${kv('累计归母同比', pct(x.npCumYoy))}
     </div></div>
     <div class="sec"><h3>营收与盈利能力</h3><div class="grid">
       ${kv('单季营收(亿)', yi(x.rev))}${kv('营收同比', pct(x.revYoy))}${kv('营收环比', pct(x.revQoq))}
-      ${kv('累计营收(亿)', yi(x.revCum))}${kv('累计营收同比', pct(x.revCumYoy))}${kv('ROE', pc(x.roe))}
-      ${kv('毛利率', pc(x.grossMargin))}${kv('净利率', pc(x.netMargin))}${kv('经营现金流(累计,亿)', yi(x.ocfCum))}
+      ${kv('累计营收(亿)', yi(x.revCum))}${kv('累计营收同比', pct(x.revCumYoy))}${kv('毛利率', pc(x.grossMargin))}
+      ${kv('净利率', pc(x.netMargin))}${kv('ROE', pc(x.roe))}${kv('ROA', pc(x.roa))}
+      ${kv('ROIC', pc(x.roic))}
     </div></div>
     <div class="sec"><h3>资产负债（亿${cur}）</h3><div class="grid">
       ${kv('总资产', yi(x.totalAssets))}${kv('总负债', yi(x.totalLiab))}${kv('资产负债率', pc(x.debtRatio))}
-      ${kv('归母净资产', yi(x.equity))}${kv('每股净资产', n2(x.bps))}${kv('流动比率', n2(x.currentRatio))}
-      ${hk ? kv('期末现金(亿)', yi(x.cash)) : kv('速动比率', n2(x.quickRatio))}
+      ${kv('有息负债率', pc(x.intDebtRatio))}${kv('归母净资产', yi(x.equity))}${kv('每股净资产', n2(x.bps))}
+      ${kv('流动比率', n2(x.currentRatio))}${kv('速动比率', n2(x.quickRatio))}${kv('现金比率', n2(x.cashRatio))}
+      ${kv('权益乘数', n2(x.equityMult))}
+    </div></div>
+    <div class="sec"><h3>现金流与营运效率</h3><div class="grid">
+      ${kv('经营现金流(累计,亿)', yi(x.ocfCum))}${kv('每股经营现金流', n2(x.ocfPs))}${kv('现金流/营收', pc(x.ocfToRev))}
+      ${kv('销售收现比', pc(x.cashToRev))}${kv('自由现金流(亿)', yi(x.fcff))}${kv('期末现金(港股,亿)', yi(x.cash))}
+      ${kv('存货周转天数', n1(x.invDays))}${kv('应收周转天数', n1(x.arDays))}${kv('总资产周转率', n2(x.assetTurn))}
+      ${kv('营业周期(天)', n1(x.opCycle))}
     </div></div>
     <div class="note">
       ${x.turnaround ? '⚠ 去年同季或上一季度为亏损，增速失真。<br>' : ''}
@@ -494,13 +646,20 @@ function showDetail(x) {
 function closeDetail() { $('mask').classList.remove('show'); document.body.style.overflow = ''; }
 $('mask').onclick = (e) => { if (e.target.id === 'mask') closeDetail(); };
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { closeDetail(); $('indPanel').classList.remove('show'); }
+  if (e.key === 'Escape') { closeDetail(); $('indPanel').classList.remove('show'); $('colPanel').classList.remove('show'); }
 });
-$('indBtn').onclick = (e) => { e.stopPropagation(); $('indPanel').classList.toggle('show'); if ($('indPanel').classList.contains('show')) renderIndList(); };
+$('indBtn').onclick = (e) => { e.stopPropagation(); $('colPanel').classList.remove('show'); $('indPanel').classList.toggle('show'); if ($('indPanel').classList.contains('show')) renderIndList(); };
 $('indClose').onclick = () => $('indPanel').classList.remove('show');
 $('indClear').onclick = () => { excludedInds.clear(); saveExcl(); render(); };
 $('indQ').addEventListener('input', renderIndList);
-document.addEventListener('click', (e) => { if (!$('indBox').contains(e.target)) $('indPanel').classList.remove('show'); });
+$('colBtn').onclick = (e) => { e.stopPropagation(); $('indPanel').classList.remove('show'); $('colPanel').classList.toggle('show'); if ($('colPanel').classList.contains('show')) renderColList(); };
+$('colClose').onclick = () => $('colPanel').classList.remove('show');
+$('colReset').onclick = () => { visibleCols = new Set(DEFAULT_VISIBLE); saveVisibleCols(); render(); };
+$('colQ').addEventListener('input', renderColList);
+document.addEventListener('click', (e) => {
+  if (!$('indBox').contains(e.target)) $('indPanel').classList.remove('show');
+  if (!$('colBox').contains(e.target)) $('colPanel').classList.remove('show');
+});
 
 let STATIC = false, ghPolling = false;
 async function load() {
@@ -660,15 +819,10 @@ $('refresh').onclick = async () => {
 $('refresh').oncontextmenu = (e) => { if (STATIC) { e.preventDefault(); openStaticRefreshModal(); } };
 $('csv').onclick = () => {
   const rows = filtered();
-  const F = [['市场', x => x.market], ['代码', x => x.code], ['名称', x => x.name], ['行业', x => x.industry],
-    ['动态PE', x => x.pe.toFixed(2)], ['PE_TTM', x => n2(x.peTTM)], ['PB', x => n2(x.pb)], ['总市值(亿)', x => yi(x.cap)], ['现价', x => x.price ?? ''],
-    ['单季扣非(亿)', x => yi(x.q)], ['上季扣非(亿)', x => yi(x.qPrev)], ['去年同季扣非(亿)', x => yi(x.qLy)], ['扣非同比%', x => x.yoy?.toFixed(1)], ['扣非环比%', x => x.qoq?.toFixed(1)],
-    ['单季归母(亿)', x => yi(x.np)], ['单季营收(亿)', x => yi(x.rev)], ['营收同比%', x => x.revYoy?.toFixed(1)],
-    ['总资产(亿)', x => yi(x.totalAssets)], ['总负债(亿)', x => yi(x.totalLiab)], ['资产负债率%', x => x.debtRatio?.toFixed(1)], ['归母净资产(亿)', x => yi(x.equity)],
-    ['ROE%', x => x.roe?.toFixed(1)], ['毛利率%', x => x.grossMargin?.toFixed(1)], ['净利率%', x => x.netMargin?.toFixed(1)], ['经营现金流累计(亿)', x => yi(x.ocfCum)],
-    ['币种', x => x.currency], ['扭亏/低基数', x => x.turnaround ? '是' : ''], ['公告日', x => x.notice]];
-  const lines = rows.map(x => F.map(([, g]) => { const v = g(x); return v == null ? '' : String(v).replace(/,/g, ' '); }).join(','));
-  const blob = new Blob(['\ufeff' + [F.map(f => f[0]).join(','), ...lines].join('\n')], { type: 'text/csv' });
+  const activeCols = colOrder.filter(k => visibleCols.has(k)).map(k => COL_MAP.get(k));
+  const head = ['市场', ...activeCols.map(c => c.t + (c.s ? `(${c.s})` : '')), '币种'];
+  const lines = rows.map(x => [x.market, ...activeCols.map(c => { const v = c.csv(x); return v == null || v === '-' ? '' : String(v).replace(/,/g, ' '); }), x.currency].join(','));
+  const blob = new Blob(['\ufeff' + [head.join(','), ...lines].join('\n')], { type: 'text/csv' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `筛选结果_${DATA?.quarter || ''}.csv`; a.click();
 };
 ['market', 'pe', 'noTurn', 'noST', 'q'].forEach(id => $(id).addEventListener('input', render));
