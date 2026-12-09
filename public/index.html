@@ -42,6 +42,7 @@
   .tag { display:inline-block; font-size:11px; padding:1px 6px; border-radius:4px; margin-left:6px; background:#3a2f12; color:#f5c451; }
   .tag.hk { background:#14304f; color:#7cb8ff; } .tag.a { background:#3b1820; color:#ff8a9a; }
   .tag.warn { background:#3b2414; color:#ffb17a; }
+  .badge-new { display:inline-block; font-size:10px; font-weight:700; letter-spacing:.3px; padding:1px 5px; border-radius:4px; margin-right:6px; background:linear-gradient(135deg,#ff4d4f,#ff7a45); color:#fff; vertical-align:1px; }
   #log { display:none; margin:12px 28px 0; background:#0b0d11; border:1px solid var(--line); border-radius:8px; padding:10px 12px; font:12px/1.6 Consolas, monospace; color:#9fb0c8; max-height:200px; overflow:auto; white-space:pre-wrap; }
   .empty { padding:40px; text-align:center; color:var(--muted); }
   details { margin:0 28px; color:var(--muted); font-size:13px; line-height:1.8; }
@@ -106,6 +107,7 @@
     • 筛选条件：最新单季扣非 &gt; 0，且 &gt; 上一季度（环比）、&gt; 去年同季（同比）。<br>
     • <b>动态PE</b> = 当前总市值 ÷（最新单季扣非 × 4）。港股已按报表币种（人民币/美元）换算为港元后计算。<br>
     • 「扭亏/低基数」：去年同季或上一季度为亏损，增速失真，需重点甄别。<br>
+    • 名字前的 <span class="badge-new" style="margin:0 2px">NEW</span> 图标：表示该股最新季报公告或更新日期在近 3 天内（A股按财报公告/更新日，港股按新入榜/业绩更新监测日）。<br>
     • 点击任意一行可查看该公司的营收、PB、资产负债等基础数据。<br>
     • 数据源：东方财富公开数据接口；仅供研究参考，不构成投资建议。
   </div>
@@ -151,6 +153,18 @@ let excludedInds = new Set();
 try { excludedInds = new Set(JSON.parse(localStorage.getItem(EXCL_KEY) || '[]').map(normInd).filter(Boolean)); } catch {}
 const saveExcl = () => { try { localStorage.setItem(EXCL_KEY, JSON.stringify([...excludedInds])); } catch {} };
 const indOf = (x) => normInd(x.industry) || '未分类';
+const recentDateOf = (x) => [x.notice, x.updateDate, x.seenAt].filter(Boolean).sort().pop() || '';
+function isRecent3d(x) {
+  const d = recentDateOf(x);
+  if (!d) return false;
+  const now = new Date();
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const [y, m, day] = d.split('-').map(Number);
+  if (!y || !m || !day) return false;
+  const diff = (today - Date.UTC(y, m - 1, day)) / 86400000;
+  return diff >= 0 && diff <= 3;
+}
+const newBadge = (x) => isRecent3d(x) ? `<span class="badge-new" title="近3天更新季报（${recentDateOf(x)}）">NEW</span>` : '';
 const $ = (id) => document.getElementById(id);
 const yi = (v) => v == null ? '-' : (v / 1e8).toFixed(2);
 const n2 = (v) => v == null ? '-' : Number(v).toFixed(2);
@@ -158,7 +172,7 @@ const pc = (v) => v == null ? '-' : Number(v).toFixed(1) + '%';
 const pct = (v) => v == null ? '-' : `<span class="${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '+' : ''}${v.toFixed(1)}%</span>`;
 const COL_DEFS = [
   { k: 'code', t: '代码', c: 'l', cell: x => `<a href="${link(x)}" target="_blank" onclick="event.stopPropagation()">${x.code}</a>` },
-  { k: 'name', t: '名称', c: 'l', cell: x => `${x.name}<span class="tag ${x.market === 'HK' ? 'hk' : 'a'}">${x.market === 'HK' ? '港' : 'A'}</span>${x.turnaround ? '<span class="tag">扭亏/低基数</span>' : ''}${bigGap(x) ? '<span class="tag warn">非经常损益大</span>' : ''}` },
+  { k: 'name', t: '名称', c: 'l', cell: x => `${newBadge(x)}${x.name}<span class="tag ${x.market === 'HK' ? 'hk' : 'a'}">${x.market === 'HK' ? '港' : 'A'}</span>${x.turnaround ? '<span class="tag">扭亏/低基数</span>' : ''}${bigGap(x) ? '<span class="tag warn">非经常损益大</span>' : ''}` },
   { k: 'industry', t: '行业', c: 'l', cell: x => indOf(x) },
   { k: 'pe', t: '动态PE', cell: x => `<b>${x.pe.toFixed(2)}</b>` },
   { k: 'pb', t: 'PB', cell: x => n2(x.pb) },
@@ -313,7 +327,7 @@ function showDetail(x) {
   const cur = hk ? (x.currency === '未知' ? '原币种' : x.currency) : 'CNY';
   $('modal').innerHTML = `
     <div class="top">
-      <div><h2>${x.name} <span class="tag ${hk ? 'hk' : 'a'}">${hk ? '港股' : 'A股'}</span></h2>
+      <div><h2>${newBadge(x)}${x.name} <span class="tag ${hk ? 'hk' : 'a'}">${hk ? '港股' : 'A股'}</span></h2>
         <div class="sub">${x.code} · ${x.industry || '-'} · <a href="${link(x)}" target="_blank">东方财富行情 ↗</a></div></div>
       <button class="close" onclick="closeDetail()">×</button>
     </div>
