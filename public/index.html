@@ -24,10 +24,10 @@
   .stat span { color:var(--muted); font-size:12px; }
   main { padding:14px 28px 40px; }
   .hint { color:var(--muted); font-size:12px; margin-bottom:8px; }
-  .wrap { overflow-x:auto; border-radius:10px; border:1px solid var(--line); position:relative; }
+  .wrap { overflow-x:auto; border-radius:10px; border:1px solid var(--line); position:relative; background:var(--card); }
   table { border-collapse:collapse; table-layout:fixed; font-size:13px; background:var(--card); }
   th, td { padding:9px 10px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
-  td { overflow:hidden; text-overflow:ellipsis; border-right:1px solid rgba(255,255,255,.04); }
+  td { overflow:hidden; text-overflow:ellipsis; border-right:1px solid rgba(255,255,255,.04); font-variant-numeric:tabular-nums; }
   td:last-child, th:last-child { border-right:none; }
   th { position:relative; overflow:visible; color:var(--muted); font-weight:500; cursor:grab; user-select:none; background:#1b1f27; border-right:1px solid #363e4f; }
   th .th-in { overflow:hidden; text-overflow:ellipsis; }
@@ -299,12 +299,33 @@ function render() {
   $('resetCols').style.display = isCustomCols() ? 'inline' : 'none';
   if (!rows.length) { $('table').innerHTML = `<div class="empty">${DATA ? '没有符合条件的公司' : '暂无数据，请点击「更新数据」'}</div>`; return; }
   const activeCols = colOrder.map(k => COL_MAP.get(k));
-  const totalW = activeCols.reduce((s, c) => s + colW(c.k), 0);
-  const colgroup = `<colgroup>${activeCols.map(c => `<col data-k="${c.k}" style="width:${colW(c.k)}px">`).join('')}</colgroup>`;
   const head = activeCols.map(col => `<th class="${col.c || ''}" data-k="${col.k}" draggable="true" title="点击排序，拖动表头调顺序，拖动右竖线调列宽">${`<div class="th-in">${col.t}${sortKey === col.k ? (sortAsc ? ' ▲' : ' ▼') : ''}${col.s ? `<small>${col.s}</small>` : ''}</div>`}<span class="col-resizer" data-k="${col.k}" title="拖动调整列宽，双击自适应宽度"></span></th>`).join('');
   const body = rows.map((x, i) => `<tr data-i="${i}">${activeCols.map(col => `<td class="${col.c || ''}">${col.cell(x)}</td>`).join('')}</tr>`).join('');
-  const useFixedW = Object.keys(colWidths).length > 0;
-  $('table').innerHTML = `<div class="wrap"><div class="resize-guide" id="resizeGuide"></div><table style="width:${totalW}px;${useFixedW ? '' : 'min-width:100%'}">${colgroup}<thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+  // 自动计算未手动调整列的最佳内容宽度（抽样前 80 行，避免数据多时卡顿）
+  const autoWidths = {};
+  const probe = document.createElement('span');
+  probe.style.cssText = 'position:fixed;left:-9999px;top:0;visibility:hidden;white-space:nowrap;font:13px -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums';
+  document.body.appendChild(probe);
+  const sampleRows = rows.slice(0, 80);
+  for (const col of activeCols) {
+    if (colWidths[col.k]) { autoWidths[col.k] = colWidths[col.k]; continue; }
+    let maxW = 54;
+    probe.innerHTML = `${col.t}${sortKey === col.k ? ' ▲' : ''}`;
+    maxW = Math.max(maxW, Math.ceil(probe.getBoundingClientRect().width) + 28);
+    if (col.s) {
+      probe.innerHTML = `<span style="font-size:10px">${col.s}</span>`;
+      maxW = Math.max(maxW, Math.ceil(probe.getBoundingClientRect().width) + 26);
+    }
+    for (const x of sampleRows) {
+      probe.innerHTML = col.cell(x);
+      maxW = Math.max(maxW, Math.ceil(probe.getBoundingClientRect().width) + 24);
+    }
+    autoWidths[col.k] = Math.min(360, maxW);
+  }
+  probe.remove();
+  const totalW = activeCols.reduce((s, c) => s + autoWidths[c.k], 0);
+  const colgroup = `<colgroup>${activeCols.map(c => `<col data-k="${c.k}" style="width:${autoWidths[c.k]}px">`).join('')}</colgroup>`;
+  $('table').innerHTML = `<div class="wrap"><div class="resize-guide" id="resizeGuide"></div><table style="width:${totalW}px">${colgroup}<thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
   const wrap = $('table').querySelector('.wrap');
   const guide = $('resizeGuide'), tip = $('resizeTip');
   const tbl = $('table').querySelector('table');
