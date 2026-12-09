@@ -141,7 +141,7 @@ let DATA = null, sortKey = 'pe', sortAsc = true, VIEW = [];
 const EXCL_KEY = 'pe_excluded_industries_v1', GH_TOKEN_KEY = 'pe_gh_token_v1';
 const GH_REPO = 'qianbin521612-alt/pe', GH_WORKFLOW = 'update.yml';
 // 部署完 Cloudflare Worker 后，把 Worker 网址填在这里（例如 'https://pe-refresh.你的子域.workers.dev'）
-const WORKER_URL = '';
+const WORKER_URL = 'https://bitter-cherry-4312.qianbin521612.workers.dev';
 let excludedInds = new Set();
 try { excludedInds = new Set(JSON.parse(localStorage.getItem(EXCL_KEY) || '[]')); } catch {}
 const saveExcl = () => { try { localStorage.setItem(EXCL_KEY, JSON.stringify([...excludedInds])); } catch {} };
